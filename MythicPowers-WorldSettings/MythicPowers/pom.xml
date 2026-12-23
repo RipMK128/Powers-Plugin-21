@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>com.mythicpowers</groupId>
+    <artifactId>MythicPowers</artifactId>
+    <version>2.11.0</version>
+    <packaging>jar</packaging>
+    <name>MythicPowers</name>
+
+    <properties>
+        <maven.compiler.release>21</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <repositories>
+        <repository>
+            <id>papermc</id>
+            <url>https://repo.papermc.io/repository/maven-public/</url>
+        </repository>
+    </repositories>
+
+    <dependencies>
+        <dependency>
+            <groupId>io.papermc.paper</groupId>
+            <artifactId>paper-api</artifactId>
+            <version>1.21.11-R0.1-SNAPSHOT</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- the network library every Paper server has inside it: fx/GamePort hands out the resource pack with it -->
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-transport</artifactId>
+            <version>4.1.118.Final</version>
+            <scope>provided</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <finalName>MythicPowers-${project.version}</finalName>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>false</filtering>
+                <!-- the words for talking to a power, taken out in 2.6.0 (see the list for the compiler below) -->
+                <excludes>
+                    <exclude>chat/words.js</exclude>
+                    <exclude>chat/facts.js</exclude>
+                    <exclude>chat/common.js</exclude>
+                    <exclude>chat/rare.js</exclude>
+                    <exclude>chat/epic.js</exclude>
+                    <exclude>chat/legendary.js</exclude>
+                    <exclude>chat/mythic.js</exclude>
+                    <exclude>chat/voidborn.js</exclude>
+                </excludes>
+            </resource>
+        </resources>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.13.0</version>
+                <configuration>
+                    <release>21</release>
+                    <encoding>UTF-8</encoding>
+                    <!-- Code that was taken out in 2.5.0 and 2.6.0. Uploading the folder to GitHub replaces files but never deletes any, so
+                         the old ones can still be in the repository. This way they never get into the jar or break the build. -->
+                    <excludes>
+                        <exclude>com/mythicpowers/soul/**</exclude>
+                        <exclude>com/mythicpowers/fx/Regalia.java</exclude>
+                        <exclude>com/mythicpowers/chat/Brain.java</exclude>
+                        <exclude>com/mythicpowers/chat/Calls.java</exclude>
+                        <exclude>com/mythicpowers/chat/Hearing.java</exclude>
+                        <exclude>com/mythicpowers/chat/Meant.java</exclude>
+                        <exclude>com/mythicpowers/chat/Memory.java</exclude>
+                        <exclude>com/mythicpowers/chat/PowerChat.java</exclude>
+                        <exclude>com/mythicpowers/chat/SpeechFiles.java</exclude>
+                        <exclude>com/mythicpowers/chat/Talk.java</exclude>
+                        <exclude>com/mythicpowers/chat/VoiceHook.java</exclude>
+                        <exclude>com/mythicpowers/chat/Vosk.java</exclude>
+                        <exclude>com/mythicpowers/gui/ChoiceGui.java</exclude>
+                        <exclude>com/mythicpowers/power/Archetype.java</exclude>
+                    </excludes>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>3.5.0</version>
+                <configuration>
+                    <archive>
+                        <manifestEntries>
+                            <!-- fx/Riding.java asks for the server's classes by the names they have on Paper. This tells Paper so: it
+                                 doesn't have to translate the plugin first (from the names Spigot uses) when it starts. -->
+                            <paperweight-mappings-namespace>mojang</paperweight-mappings-namespace>
+                        </manifestEntries>
+                    </archive>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

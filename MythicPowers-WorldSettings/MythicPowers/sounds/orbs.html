@@ -1,0 +1,2896 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MythicPowers orbs</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font: 14px/1.5 system-ui, sans-serif; background: #15111c; color: #ece6f5; margin: 0; padding: 20px 28px 60px; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  p { margin: 0 0 14px; color: #b9aecb; max-width: 820px; }
+  h2 { font-size: 15px; color: #cdb6f5; margin: 28px 0 10px; font-weight: 600; }
+  .bar { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; color: #b9aecb; }
+  #sheet { position: relative; }
+  #sheet canvas { position: absolute; left: 0; top: 0; pointer-events: none; }
+  .cell { background: #1f1829; border-radius: 10px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 4px; box-sizing: border-box; }
+  .cell b { font-weight: 600; font-size: 13px; }
+  .icons { display: flex; flex-wrap: wrap; gap: 8px; }
+  .icon { background: #1f1829; border-radius: 8px; padding: 8px 4px; text-align: center; width: 84px; }
+  .icon canvas { image-rendering: pixelated; width: 48px; height: 48px; display: block; margin: 0 auto 4px; }
+  .icon small { color: #a99cc0; display: block; line-height: 1.2; }
+  #worn { position: relative; }
+  #worn canvas { position: absolute; left: 0; top: 0; pointer-events: none; }
+  select { font: inherit; color: inherit; background: #1f1829; border: 1px solid #4a3d63; border-radius: 6px; padding: 3px 6px; }
+</style>
+</head>
+<body>
+<h1>MythicPowers orbs</h1>
+<p>Every power's own orb and every icon, made in code for MythicPowers. This page holds the designs themselves: the GitHub
+build reads them from here and puts them into the resource pack (sounds/orbs.js), and below they are drawn the way
+Minecraft gets them, with the same surfaces, the same pictures and the same light.</p>
+<h2>In the game</h2>
+<p>One orb floats at its player's left side. It doesn't turn, and it always points the way the player looks.</p>
+<div class="bar"><label>Power <select id="power"></select></label></div>
+<div id="worn"></div>
+<h2>All of them</h2>
+<div class="bar">
+  <label><input type="checkbox" id="spin"> Turn</label>
+  <label>Angle <input type="range" id="angle" min="-180" max="180" value="-26"></label>
+  <label>Tilt <input type="range" id="tilt" min="-60" max="80" value="18"></label>
+  <span id="info"></span>
+</div>
+<div id="sheet"></div>
+<div id="more"></div>
+
+<script id="engine">
+/*
+ * MythicPowers' own orbs and icons (2.1.0): the tool that makes them.
+ *
+ * Until 2.0.0 every power's orb was a Minecraft player head with a texture from a head database. Now every one of them is
+ * a 3D model of MythicPowers' own, sculpted in code out of tiny cubes: a black hole for Void, a hammer for Odinson, a
+ * wolf's head for Fenrir... Nothing is copied from anywhere, and many of them move (a texture with several frames).
+ *
+ * How it works:
+ *   1. a design (the next script on this page) paints cubes into a grid, once for every frame of its animation
+ *   2. light() shades them as if lit from above, in clean steps, the way pixel art is shaded
+ *   3. mesh() covers the cubes with as few flat sheets as it can and packs the pictures of all of them into one texture
+ *   4. model() writes that as a Minecraft item model; flat() draws the front as a 16 by 16 picture for text (the bar above
+ *      the hotbar, chat), and picture() a turned one for Bedrock, which can't show 3D item models
+ * The ability and menu icons (the last script but one) are flat pictures, made out of simple shapes.
+ */
+'use strict';
+(function (root) {
+
+const TAU = Math.PI * 2;
+
+// ------------------------------------------------------------------ colours
+
+const rgb = h => [(h >> 16) & 255, (h >> 8) & 255, h & 255];
+const mixc = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const smooth = (a, b, x) => { const k = clamp((x - a) / (b - a), 0, 1); return k * k * (3 - 2 * k); };
+
+/** A colour from the wheel: hue 0 to 1, saturation and brightness 0 to 1, as a number like 0xFF8800. */
+function hsv(h, s, v) {
+  const f = k => { const q = (k + h * 6) % 6; return v - v * s * Math.max(0, Math.min(q, 4 - q, 1)); };
+  return (Math.round(f(5) * 255) << 16) | (Math.round(f(3) * 255) << 8) | Math.round(f(1) * 255);
+}
+
+/**
+ * What a cube is made of: its colour, its shadow (lo) and its highlight (hi; both worked out from the colour if left out),
+ * and how it behaves: glow = shines by itself, a = see-through (0 to 255), grain = rough (random specks), gloss = a shiny
+ * spot where the light hits it, k = lighter or darker all over.
+ */
+function mat(base, o = {}) {
+  const c = rgb(base);
+  return {
+    c,
+    lo: o.lo !== undefined ? rgb(o.lo) : mixc(c.map(v => v * 0.42), [44, 20, 84], 0.22),
+    hi: o.hi !== undefined ? rgb(o.hi) : mixc(c, [255, 250, 228], 0.5),
+    glow: o.glow || 0, a: o.a === undefined ? 255 : o.a, grain: o.grain || 0, gloss: o.gloss || 0, k: o.k || 0,
+  };
+}
+
+// ------------------------------------------------------------------ randomness that is the same in every build
+
+const hash = (x, y, z, s = 0) => {
+  let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 1274126177) ^ Math.imul((s | 0) + 7, 1103515245);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  h = Math.imul(h, 2246822519);
+  return ((h ^ (h >>> 13)) >>> 0) / 4294967296;
+};
+
+/** Soft noise from 0 to 1. With period, it repeats every `period` steps up and down (for flames that loop). */
+function noise(x, y, z, s = 0, period = 0) {
+  const x0 = Math.floor(x), y0 = Math.floor(y), z0 = Math.floor(z);
+  const f = v => v * v * (3 - 2 * v), fx = f(x - x0), fy = f(y - y0), fz = f(z - z0);
+  const wrap = v => period ? ((v % period) + period) % period : v;
+  let sum = 0;
+  for (let i = 0; i < 8; i++) {
+    const dx = i & 1, dy = (i >> 1) & 1, dz = i >> 2;
+    sum += hash(x0 + dx, wrap(y0 + dy), z0 + dz, s) * (dx ? fx : 1 - fx) * (dy ? fy : 1 - fy) * (dz ? fz : 1 - fz);
+  }
+  return sum;
+}
+
+// ------------------------------------------------------------------ shapes: a number below 0 means inside
+// Everything is measured in cubes from the middle of the grid: x to the right, y up, z toward whoever looks at the front.
+
+const unit = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const ball = (cx, cy, cz, r) => (x, y, z) => Math.hypot(x - cx, y - cy, z - cz) - r;
+const ell = (cx, cy, cz, rx, ry, rz) => (x, y, z) => (Math.hypot((x - cx) / rx, (y - cy) / ry, (z - cz) / rz) - 1) * Math.min(rx, ry, rz);
+const box = (x0, y0, z0, x1, y1, z1) => (x, y, z) => Math.max(x0 - x, x - x1, y0 - y, y - y1, z0 - z, z - z1);
+/** A rod from a to b, r0 thick at a and r1 at b. */
+const rod = (a, b, r0, r1 = r0) => {
+  const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] || 1;
+  return (x, y, z) => {
+    const k = clamp(((x - a[0]) * d[0] + (y - a[1]) * d[1] + (z - a[2]) * d[2]) / l2, 0, 1);
+    return Math.hypot(x - a[0] - d[0] * k, y - a[1] - d[1] * k, z - a[2] - d[2] * k) - (r0 + (r1 - r0) * k);
+  };
+};
+/** A bent rod through several points; the thickness goes from r0 to r1 along it. */
+const bend = (points, r0, r1 = r0) => {
+  const parts = [], n = points.length - 1;
+  for (let i = 0; i < n; i++) parts.push(rod(points[i], points[i + 1], r0 + (r1 - r0) * i / n, r0 + (r1 - r0) * (i + 1) / n));
+  return any(...parts);
+};
+/** A smooth curve through points, as more points for bend. */
+const curve = (points, steps = 6) => {
+  const out = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[Math.max(0, i - 1)], p1 = points[i], p2 = points[i + 1], p3 = points[Math.min(points.length - 1, i + 2)];
+    for (let s = 0; s < steps; s++) {
+      const t = s / steps, t2 = t * t, t3 = t2 * t;
+      out.push([0, 1, 2].map(k => 0.5 * (2 * p1[k] + (p2[k] - p0[k]) * t + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * t2
+        + (3 * p1[k] - p0[k] - 3 * p2[k] + p3[k]) * t3)));
+    }
+  }
+  out.push(points[points.length - 1]);
+  return out;
+};
+/** A ring around c, R wide and r thick, standing square to the direction n. */
+const ring = (c, n, R, r) => {
+  const u = unit(n);
+  return (x, y, z) => {
+    const px = x - c[0], py = y - c[1], pz = z - c[2], h = px * u[0] + py * u[1] + pz * u[2];
+    return Math.hypot(Math.hypot(px - u[0] * h, py - u[1] * h, pz - u[2] * h) - R, h) - r;
+  };
+};
+/** A flat disc from radius r0 to r1, h thick on each side of its middle. */
+const disc = (c, n, r0, r1, h) => {
+  const u = unit(n);
+  return (x, y, z) => {
+    const px = x - c[0], py = y - c[1], pz = z - c[2], d = px * u[0] + py * u[1] + pz * u[2];
+    const q = Math.hypot(px - u[0] * d, py - u[1] * d, pz - u[2] * d);
+    return Math.max(Math.abs(d) - h, r0 - q, q - r1);
+  };
+};
+const any = (...s) => (x, y, z) => { let m = Infinity; for (const f of s) { const v = f(x, y, z); if (v < m) m = v; } return m; };
+const all = (...s) => (x, y, z) => { let m = -Infinity; for (const f of s) { const v = f(x, y, z); if (v > m) m = v; } return m; };
+const less = (a, ...b) => (x, y, z) => { let m = a(x, y, z); for (const f of b) m = Math.max(m, -f(x, y, z)); return m; };
+/** The same on the left as on the right. */
+const both = s => (x, y, z) => s(Math.abs(x), y, z);
+const move = (dx, dy, dz, s) => (x, y, z) => s(x - dx, y - dy, z - dz);
+/** Turned by a degrees around the x, y or z axis through a point. */
+const turnX = (a, s, cy = 0, cz = 0) => { const c = Math.cos(a * TAU / 360), k = Math.sin(a * TAU / 360); return (x, y, z) => { y -= cy; z -= cz; return s(x, y * c + z * k + cy, z * c - y * k + cz); }; };
+const turnY = (a, s, cx = 0, cz = 0) => { const c = Math.cos(a * TAU / 360), k = Math.sin(a * TAU / 360); return (x, y, z) => { x -= cx; z -= cz; return s(x * c - z * k + cx, y, z * c + x * k + cz); }; };
+const turnZ = (a, s, cx = 0, cy = 0) => { const c = Math.cos(a * TAU / 360), k = Math.sin(a * TAU / 360); return (x, y, z) => { x -= cx; y -= cy; return s(x * c + y * k + cx, y * c - x * k + cy, z); }; };
+
+// ------------------------------------------------------------------ the grid a design paints into
+
+class Grid {
+  constructor(n) {
+    this.n = n;
+    this.m = new Array(n * n * n).fill(null);
+    this.adj = new Float32Array(n * n * n);
+  }
+
+  at(x, y, z) { return x + this.n * (y + this.n * z); }
+
+  /**
+   * Fills a shape. what = a material, or a function (x, y, z) that gives one (null = leave that cube alone).
+   * pat(x, y, z) makes single cubes lighter or darker (-1 to 1).
+   */
+  fill(shape, what, pat) {
+    const n = this.n, h = n / 2, fn = typeof what === 'function';
+    for (let k = 0; k < n; k++) for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const x = i + 0.5 - h, y = j + 0.5 - h, z = k + 0.5 - h;
+      if (shape(x, y, z) > 0) continue;
+      const m = fn ? what(x, y, z) : what;
+      if (!m) continue;
+      const q = this.at(i, j, k);
+      this.m[q] = m;
+      this.adj[q] = pat ? pat(x, y, z) : 0;
+    }
+    return this;
+  }
+
+  /** Paints only cubes that are there already (a pattern on a surface). */
+  tint(shape, what, pat) {
+    const h = this.n / 2, has = (x, y, z) => this.m[this.at(Math.floor(x + h), Math.floor(y + h), Math.floor(z + h))] ? -1 : 1;
+    return this.fill(all(shape, has), what, pat);
+  }
+
+  /** Takes cubes away. */
+  cut(shape) {
+    const n = this.n, h = n / 2;
+    for (let k = 0; k < n; k++) for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      if (shape(i + 0.5 - h, j + 0.5 - h, k + 0.5 - h) <= 0) this.m[this.at(i, j, k)] = null;
+    }
+    return this;
+  }
+
+  /** One cube at the place (x, y, z) measured from the middle, like 2.5, -0.5, 7.5. */
+  dot(x, y, z, m) {
+    const h = this.n / 2, i = Math.floor(x + h), j = Math.floor(y + h), k = Math.floor(z + h);
+    if (i < 0 || j < 0 || k < 0 || i >= this.n || j >= this.n || k >= this.n) return this;
+    this.m[this.at(i, j, k)] = m;
+    this.adj[this.at(i, j, k)] = 0;
+    return this;
+  }
+
+  /** The same dot on the left and on the right. */
+  dots(x, y, z, m) { return this.dot(x, y, z, m).dot(-x, y, z, m); }
+
+  /** The same picture (see art) on the right, starting at x, and mirrored on the left. */
+  arts(x, y, rows, key, z) {
+    const wide = Math.max(...rows.map(r => r.length));
+    return this.art(x, y, rows, key, z).art(-x - wide + 1, y, rows.map(r => [...r.padEnd(wide)].reverse().join('')), key, z);
+  }
+
+  /**
+   * A picture on the front: rows of letters from the top left cube (x, y); every letter is a material in key, a space is
+   * nothing. It goes onto the frontmost cube there (or at depth z if it is given).
+   */
+  art(x, y, rows, key, z) {
+    const n = this.n, h = n / 2;
+    rows.forEach((row, r) => [...row].forEach((ch, c) => {
+      const m = key[ch];
+      if (!m) return;
+      const i = Math.floor(x + c + h), j = Math.floor(y - r + h);
+      if (i < 0 || j < 0 || i >= n || j >= n) return;
+      let k = z === undefined ? n - 1 : Math.floor(z + h);
+      if (z === undefined) while (k >= 0 && !this.m[this.at(i, j, k)]) k--;
+      if (k < 0 || k >= n) return;
+      this.m[this.at(i, j, k)] = m;
+      this.adj[this.at(i, j, k)] = 0;
+    }));
+    return this;
+  }
+}
+
+// ------------------------------------------------------------------ light
+
+const KERNEL = (() => {
+  const out = [];
+  for (let z = -2; z <= 2; z++) for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) {
+    const d2 = x * x + y * y + z * z;
+    if (d2 > 0 && d2 <= 6) out.push([x, y, z, 1 / d2]);
+  }
+  return out;
+})();
+const LIGHT = unit([-0.32, 0.86, 0.5]);
+const SHINE = unit([-0.5, 0.62, 0.6]);
+const STEPS = 6;
+
+/** Shades a painted grid: returns every cube's colour as red | green << 8 | blue << 16 | alpha << 24 (0 = no cube). */
+function light(g) {
+  const n = g.n, out = new Uint32Array(n * n * n);
+  const solid = (x, y, z) => {
+    if (x < 0 || y < 0 || z < 0 || x >= n || y >= n || z >= n) return 0;
+    const m = g.m[x + n * (y + n * z)];
+    return m ? (m.a < 255 ? 0.35 : 1) : 0;
+  };
+  for (let z = 0; z < n; z++) for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const q = g.at(x, y, z), m = g.m[q];
+    if (!m) continue;
+    let nx = 0, ny = 0, nz = 0, full = 0, sum = 0;
+    for (const [dx, dy, dz, w] of KERNEL) {
+      const s = solid(x + dx, y + dy, z + dz);
+      nx -= dx * w * s;
+      ny -= dy * w * s;
+      nz -= dz * w * s;
+      full += s * w;
+      sum += w;
+    }
+    const l = Math.hypot(nx, ny, nz) || 1, lit = (nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]) / l;
+    const deep = clamp((full / sum - 0.52) * 2.4, 0, 1);
+    let level = 0.5 + 0.34 * lit - 0.42 * deep;
+    if (m.glow) level = 0.56 + (level - 0.5) * (1 - m.glow) * 0.8;
+    if (m.gloss && l > 0.3 && (nx * SHINE[0] + ny * SHINE[1] + nz * SHINE[2]) / l > 1 - 0.09 * m.gloss) level += 0.5;
+    if (m.grain) level += (hash(x, y, z, 91) - 0.5) * m.grain;
+    level = clamp(level + m.k + g.adj[q], 0, 1);
+    level = Math.round(level * STEPS) / STEPS;
+    // a little brighter than it should be: Minecraft shows the front of a thing at 3/4 of its light and its sides at half
+    const c = (level < 0.5 ? mixc(m.lo, m.c, level * 2) : mixc(m.c, m.hi, (level - 0.5) * 2)).map(v => v * 1.16 + 4);
+    out[q] = (Math.round(clamp(c[0], 0, 255)) | Math.round(clamp(c[1], 0, 255)) << 8 | Math.round(clamp(c[2], 0, 255)) << 16
+      | m.a << 24) >>> 0;
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ cubes to boxes and one texture
+
+/** The six sides: their name in a model, the way they face, and where the picture's right (u) and down (v) point. */
+const SIDES = [
+  { name: 'east', d: [1, 0, 0], u: [0, 0, -1], v: [0, -1, 0] },
+  { name: 'west', d: [-1, 0, 0], u: [0, 0, 1], v: [0, -1, 0] },
+  { name: 'up', d: [0, 1, 0], u: [1, 0, 0], v: [0, 0, 1] },
+  { name: 'down', d: [0, -1, 0], u: [1, 0, 0], v: [0, 0, -1] },
+  { name: 'south', d: [0, 0, 1], u: [1, 0, 0], v: [0, -1, 0] },
+  { name: 'north', d: [0, 0, -1], u: [-1, 0, 0], v: [0, -1, 0] },
+];
+
+/**
+ * Covers the cubes of every frame with flat sheets: each layer of cubes, seen from each of the six ways, becomes one
+ * rectangle (or a few) with holes in its picture where nothing shows. That is far fewer surfaces for the game to draw
+ * than a box for every bump. Returns { sheets, still, live }: every sheet has its corners (from, to), the way it faces
+ * (name) and its place in one of two textures. still = what looks the same in every frame (one picture), live = what
+ * moves (a picture for every frame), each { size, frames } with 4 bytes a pixel, or null if there is nothing in it.
+ */
+function mesh(n, frames) {
+  const idx = (x, y, z) => x + n * (y + n * z);
+  // what a cube is in each frame: 0 nothing, 1 see-through, 2 solid
+  const state = (f, x, y, z) => {
+    if (x < 0 || y < 0 || z < 0 || x >= n || y >= n || z >= n) return 0;
+    const a = frames[f][idx(x, y, z)] >>> 24;
+    return a === 0 ? 0 : a < 255 ? 1 : 2;
+  };
+  /** 1 = somebody can see this side of the cube in some frame, 2 = it always has something solid right in front of it. */
+  const side = (x, y, z, d) => {
+    let covered = true;
+    for (let f = 0; f < frames.length; f++) {
+      const s = state(f, x, y, z), o = state(f, x + d[0], y + d[1], z + d[2]);
+      if (s && (o === 0 || (o === 1 && s === 2))) return 1;
+      if (s !== 2 || o !== 2) covered = false;
+    }
+    return covered ? 2 : 0;
+  };
+  const sheets = [], pieces = new Map();
+  for (let s = 0; s < 6; s++) {
+    const { name, d, u, v } = SIDES[s], ax = s >> 1, au = u.findIndex(c => c), av = v.findIndex(c => c);
+    for (let p = 0; p < n; p++) {
+      // the cube at (i across, j down) in the picture of this layer
+      const cube = (i, j) => {
+        const c = [0, 0, 0];
+        c[ax] = p;
+        c[au] = u[au] > 0 ? i : n - 1 - i;
+        c[av] = v[av] > 0 ? j : n - 1 - j;
+        return c;
+      };
+      const kind = new Uint8Array(n * n);
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) kind[j * n + i] = side(...cube(i, j), d);
+      // a rectangle around everything that hangs together, then two become one where that costs less
+      let rects = [];
+      const found = new Uint8Array(n * n);
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+        if (kind[j * n + i] !== 1 || found[j * n + i]) continue;
+        const r = { x0: i, y0: j, x1: i, y1: j, own: [j * n + i] };
+        found[j * n + i] = 1;
+        for (let k = 0; k < r.own.length; k++) {
+          const a = r.own[k] % n, b = Math.floor(r.own[k] / n);
+          r.x0 = Math.min(r.x0, a);
+          r.x1 = Math.max(r.x1, a);
+          r.y0 = Math.min(r.y0, b);
+          r.y1 = Math.max(r.y1, b);
+          for (let y = Math.max(0, b - 1); y <= Math.min(n - 1, b + 1); y++) for (let x = Math.max(0, a - 1); x <= Math.min(n - 1, a + 1); x++) {
+            if (kind[y * n + x] !== 1 || found[y * n + x]) continue;
+            found[y * n + x] = 1;
+            r.own.push(y * n + x);
+          }
+        }
+        rects.push(r);
+      }
+      const cost = r => 70 + (r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1);
+      const join = (a, b) => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1), own: a.own.concat(b.own) });
+      for (;;) {
+        let best = 0, pair = null;
+        for (let a = 0; a < rects.length; a++) for (let b = a + 1; b < rects.length; b++) {
+          const saved = cost(rects[a]) + cost(rects[b]) - cost(join(rects[a], rects[b]));
+          if (saved > best) {
+            best = saved;
+            pair = [a, b];
+          }
+        }
+        if (!pair) break;
+        const both = join(rects[pair[0]], rects[pair[1]]);
+        rects = rects.filter((r, k) => k !== pair[0] && k !== pair[1]).concat(both);
+      }
+      for (const r of rects) {
+        const w = r.x1 - r.x0 + 1, h = r.y1 - r.y0 + 1, own = new Set(r.own);
+        const px = frames.map(fr => {
+          const out = new Array(w * h);
+          for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+            const k = (r.y0 + j) * n + r.x0 + i, c = cube(r.x0 + i, r.y0 + j);
+            // (a side with something solid in front of it may be painted: nobody can see it, and the sheet has fewer holes)
+            out[j * w + i] = own.has(k) || kind[k] === 2 ? fr[idx(c[0], c[1], c[2])] : 0;
+          }
+          return out;
+        });
+        const texts = px.map(t => t.join(',')), live = texts.some(t => t !== texts[0]);
+        const key = w + 'x' + h + ':' + (live ? texts.join('|') : texts[0]);
+        let piece = pieces.get(key);
+        if (!piece) pieces.set(key, piece = { w, h, live, px: live ? px : [px[0]] });
+        const from = [0, 0, 0], to = [0, 0, 0];
+        from[ax] = to[ax] = p + (d[ax] > 0 ? 1 : 0);
+        from[au] = u[au] > 0 ? r.x0 : n - 1 - r.x1;
+        to[au] = from[au] + w;
+        from[av] = v[av] > 0 ? r.y0 : n - 1 - r.y1;
+        to[av] = from[av] + h;
+        sheets.push({ from, to, name, live, w, h, piece });
+      }
+    }
+  }
+  const pack = live => {
+    const list = [...pieces.values()].filter(p => p.live === live).sort((a, b) => b.h - a.h || b.w - a.w);
+    if (!list.length) return null;
+    const fit = s => {
+      let x = 0, y = 0, row = 0;
+      for (const p of list) {
+        const w = p.w + 2, h = p.h + 2;
+        if (x + w > s) {
+          x = 0;
+          y += row;
+          row = 0;
+        }
+        if (w > s || y + h > s) return false;
+        p.x = x + 1;
+        p.y = y + 1;
+        x += w;
+        row = Math.max(row, h);
+      }
+      return true;
+    };
+    let size = 16;
+    while (!fit(size)) {
+      size *= 2;
+      if (size > 512) throw new Error('an orb needs too big a texture');
+    }
+    const pictures = (live ? frames : frames.slice(0, 1)).map((fr, f) => {
+      const img = new Uint8Array(size * size * 4);
+      for (const p of list) {
+        // one pixel more on every side, so nothing from the piece next to it ever shows
+        for (let j = -1; j <= p.h; j++) for (let i = -1; i <= p.w; i++) {
+          const c = p.px[f][clamp(j, 0, p.h - 1) * p.w + clamp(i, 0, p.w - 1)], o = ((p.y + j) * size + p.x + i) * 4;
+          img[o] = c & 255;
+          img[o + 1] = (c >>> 8) & 255;
+          img[o + 2] = (c >>> 16) & 255;
+          img[o + 3] = c >>> 24;
+        }
+      }
+      return img;
+    });
+    return { size, frames: pictures };
+  };
+  const still = pack(false), live = pack(true);
+  return { n, still, live, sheets: sheets.map(({ from, to, name, live, w, h, piece }) => ({ from, to, name, live, w, h, x: piece.x, y: piece.y })) };
+}
+
+// ------------------------------------------------------------------ the designs
+
+/** Every orb, in the order they were made: id (the power's constant in Power.java) -> its design. */
+const ORBS = {};
+
+/**
+ * One power's orb. paint(g, t) paints one frame; t runs from 0 to 1 over the animation and has to end where it began.
+ * opts: n = cubes along each side of the grid (16), frames (1 = it stands still), time = game ticks a frame shows,
+ * zoom = drawn a little bigger or smaller.
+ */
+function orb(id, name, opts, paint) {
+  ORBS[id] = { id, name, n: opts.n || 16, count: opts.frames || 1, time: opts.time || 2, zoom: opts.zoom || 1, paint };
+}
+
+/** Every thing that abilities are made of besides light (2.10.0), in the order they were made: id -> its design. */
+const PROPS = {};
+
+/** One thing, painted like an orb. In the game its grid is as many blocks wide as an ability says (ability/Moves.java). */
+function prop(id, opts, paint) {
+  if (ORBS[id] || PROPS[id]) throw new Error('two things are called ' + id);
+  PROPS[id] = { id, name: id, n: opts.n || 16, count: opts.frames || 1, time: opts.time || 2, zoom: 1, paint };
+}
+
+const built = {};
+
+/** Paints, shades and covers an orb or a prop (once; the result is kept): what mesh() gives, and cubes, the shaded cubes themselves. */
+function build(id) {
+  if (built[id]) return built[id];
+  const d = ORBS[id] || PROPS[id], cubes = [];
+  for (let f = 0; f < d.count; f++) {
+    const g = new Grid(d.n);
+    d.paint(g, f / d.count, f);
+    cubes.push(light(g));
+  }
+  const m = mesh(d.n, cubes);
+  m.cubes = cubes;
+  m.time = d.time;
+  m.zoom = d.zoom;
+  return built[id] = m;
+}
+
+// ------------------------------------------------------------------ what goes into the pack
+
+const round = v => Math.round(v * 10000) / 10000;
+
+/**
+ * An orb as a Minecraft item model. texture = its still picture's name, like mythicpowers:item/orb/void; the moving one
+ * is called the same with _live at the end.
+ */
+function model(id, texture) {
+  const m = build(id), k = 16 / m.n, big = v => [0, 0, 0].map(() => round(v * m.zoom));
+  const textures = { particle: m.still ? texture : texture + '_live' };
+  if (m.still) textures.still = texture;
+  if (m.live) textures.live = texture + '_live';
+  return {
+    textures,
+    elements: m.sheets.map(s => {
+      const uv = 16 / (s.live ? m.live : m.still).size;
+      return {
+        from: s.from.map(v => round(v * k)), to: s.to.map(v => round(v * k)),
+        faces: { [s.name]: { uv: [s.x * uv, s.y * uv, (s.x + s.w) * uv, (s.y + s.h) * uv].map(round), texture: s.live ? '#live' : '#still' } },
+      };
+    }),
+    display: PROPS[id] ? { fixed: { rotation: [0, 180, 0], translation: [0, 0, 0], scale: [1, 1, 1] } } : {
+      gui: { rotation: [18, -26, 0], translation: [0, 0, 0], scale: big(0.9) },
+      fixed: { rotation: [0, 180, 0], translation: [0, 0, 0], scale: big(0.8) },
+      ground: { rotation: [0, 0, 0], translation: [0, 2, 0], scale: big(0.5) },
+      head: { rotation: [0, 180, 0], translation: [0, 13, 0], scale: big(1) },
+      thirdperson_righthand: { rotation: [0, 0, 0], translation: [0, 3, 1], scale: big(0.5) },
+      firstperson_righthand: { rotation: [0, -20, 0], translation: [1.13, 3.2, 1.13], scale: big(0.6) },
+    },
+  };
+}
+
+/** An orb's front as a 16 by 16 picture (4 bytes a pixel), for icons inside text. */
+function flat(id) {
+  const m = build(id), n = m.n, c = m.cubes[0], out = new Uint8Array(16 * 16 * 4);
+  const front = (x, y) => {
+    let r = 0, g = 0, b = 0, a = 0;
+    for (let z = n - 1; z >= 0 && a < 0.98; z--) {
+      const v = c[x + n * (n - 1 - y + n * z)], va = (v >>> 24) / 255;
+      if (!va) continue;
+      const w = (1 - a) * va;
+      r += (v & 255) * w;
+      g += ((v >>> 8) & 255) * w;
+      b += ((v >>> 16) & 255) * w;
+      a += w;
+    }
+    return [r, g, b, a];
+  };
+  const s = n / 16;
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    let r = 0, g = 0, b = 0, a = 0, w = 0;
+    for (let j = Math.floor(y * s); j < (y + 1) * s; j++) for (let i = Math.floor(x * s); i < (x + 1) * s; i++) {
+      const k = (Math.min(i + 1, (x + 1) * s) - Math.max(i, x * s)) * (Math.min(j + 1, (y + 1) * s) - Math.max(j, y * s));
+      const p = front(i, j);
+      r += p[0] * k;
+      g += p[1] * k;
+      b += p[2] * k;
+      a += p[3] * k;
+      w += k;
+    }
+    if (a / w < 0.4) continue;
+    const o = (y * 16 + x) * 4;
+    out[o] = Math.round(r / a);
+    out[o + 1] = Math.round(g / a);
+    out[o + 2] = Math.round(b / a);
+    out[o + 3] = 255;
+  }
+  return out;
+}
+
+/**
+ * A picture of an orb, size by size pixels (4 bytes each), seen a little from above and from the side like in an
+ * inventory: for Bedrock, which can't show the 3D model.
+ */
+function picture(id, size, { yaw = -26, pitch = 18, frame = 0, soft = 3 } = {}) {
+  const m = build(id), n = m.n, c = m.cubes[frame % m.cubes.length], out = new Uint8Array(size * size * 4);
+  const cy = Math.cos(yaw * TAU / 360), sy = Math.sin(yaw * TAU / 360), cp = Math.cos(pitch * TAU / 360), sp = Math.sin(pitch * TAU / 360);
+  // from the picture back into the orb: undo the tilt, then the turn
+  const back = (x, y, z) => {
+    const y1 = y * cp + z * sp, z1 = z * cp - y * sp;
+    return [x * cy - z1 * sy, y1, z1 * cy + x * sy];
+  };
+  const dir = back(0, 0, -1), bright = SIDES.map(({ d }) => {
+    const x = d[0] * cy + d[2] * sy, z0 = d[2] * cy - d[0] * sy, y = d[1] * cp - z0 * sp, z = z0 * cp + d[1] * sp;
+    return clamp(0.7 + 0.34 * y + 0.14 * z - 0.16 * x, 0.5, 1);
+  });
+  const span = n * 1.12 / m.zoom, S = size * soft, acc = new Float32Array(size * size * 4);
+  for (let py = 0; py < S; py++) for (let px = 0; px < S; px++) {
+    const p = back((px + 0.5) / S * span - span / 2, span / 2 - (py + 0.5) / S * span, n * 1.2).map(v => v + n / 2);
+    let r = 0, g = 0, b = 0, a = 0;
+    // walk through the grid cube by cube
+    const step = dir.map(v => v > 0 ? 1 : -1), inv = dir.map(v => 1 / (Math.abs(v) < 1e-9 ? 1e-9 : v));
+    let t0 = -Infinity, t1 = Infinity, side = 0;
+    for (let k = 0; k < 3; k++) {
+      let a0 = (0 - p[k]) * inv[k], b0 = (n - p[k]) * inv[k];
+      if (a0 > b0) [a0, b0] = [b0, a0];
+      if (a0 > t0) {
+        t0 = a0;
+        side = k;
+      }
+      t1 = Math.min(t1, b0);
+    }
+    if (t0 < t1) {
+      const q = dir.map((v, k) => clamp(Math.floor(p[k] + v * (t0 + 1e-6)), 0, n - 1));
+      const next = q.map((v, k) => ((v + (step[k] > 0 ? 1 : 0)) - p[k]) * inv[k]);
+      let last = 0;
+      while (a < 0.98) {
+        const v = c[q[0] + n * (q[1] + n * q[2])], va = (v >>> 24) / 255;
+        if (va && !(va < 1 && last === v >>> 24)) {
+          const f = bright[side * 2 + (step[side] > 0 ? 1 : 0)], w = (1 - a) * va;
+          r += (v & 255) * f * w;
+          g += ((v >>> 8) & 255) * f * w;
+          b += ((v >>> 16) & 255) * f * w;
+          a += w;
+        }
+        last = v >>> 24;
+        side = next[0] < next[1] ? (next[0] < next[2] ? 0 : 2) : (next[1] < next[2] ? 1 : 2);
+        q[side] += step[side];
+        if (q[side] < 0 || q[side] >= n) break;
+        next[side] += Math.abs(inv[side]);
+      }
+    }
+    const o = (Math.floor(py / soft) * size + Math.floor(px / soft)) * 4;
+    acc[o] += r;
+    acc[o + 1] += g;
+    acc[o + 2] += b;
+    acc[o + 3] += a;
+  }
+  for (let i = 0; i < size * size; i++) {
+    const a = acc[i * 4 + 3];
+    if (a / (soft * soft) < 0.02) continue;
+    out[i * 4] = Math.round(acc[i * 4] / a);
+    out[i * 4 + 1] = Math.round(acc[i * 4 + 1] / a);
+    out[i * 4 + 2] = Math.round(acc[i * 4 + 2] / a);
+    out[i * 4 + 3] = Math.round(255 * a / (soft * soft));
+  }
+  return out;
+}
+
+root.MythicOrbs = {
+  TAU, rgb, mixc, clamp, smooth, hsv, mat, hash, noise, unit, ball, ell, box, rod, bend, curve, ring, disc, any, all, less, both, move,
+  turnX, turnY, turnZ, Grid, light, mesh, ORBS, orb, PROPS, prop, build, model, flat, picture, SIDES,
+};
+
+})(window);
+</script>
+
+<script id="designs">
+/*
+ * The designs of MythicPowers' 30 orbs (2.1.0; 2.9.0 took twenty powers out): what each power's orb looks like.
+ *
+ * Every design paints cubes into a grid of 16 by 16 by 16 (or n by n by n): x goes to the right, y up and z toward whoever
+ * looks at its front, all measured from the middle. t runs from 0 to 1 over the animation and must end where it began.
+ */
+'use strict';
+(function (root) {
+
+const { TAU, clamp, smooth, hsv, mat, hash, noise, unit, ball, ell, box, rod, bend, curve, ring, disc, any, all, both, orb } = root.MythicOrbs;
+const { sin, cos, abs, hypot, atan2, floor, max, PI } = Math;
+
+/** A wave from 0 to 1 that repeats once over the animation. */
+const wave = (t, shift = 0) => 0.5 + 0.5 * sin(TAU * (t + shift));
+/** The part after the point, always from 0 to 1. */
+const frac = v => v - floor(v);
+/** A crystal from a to b: as thick as r, then coming to a point. */
+const gem = (a, b, r, point = 0.7) => {
+  const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+  return (x, y, z) => {
+    const k = ((x - a[0]) * d[0] + (y - a[1]) * d[1] + (z - a[2]) * d[2]) / l2;
+    if (k < 0 || k > 1) return 1;
+    return hypot(x - a[0] - d[0] * k, y - a[1] - d[1] * k, z - a[2] - d[2] * k) - r * (k < point ? 1 : max(0.12, 1 - (k - point) / (1 - point)));
+  };
+};
+/** A point on a ring around the middle that stands square to n: R away, at the angle a. */
+const onRing = (n, R, a) => {
+  const u = unit(n), p = unit(abs(u[1]) < 0.9 ? [u[2], 0, -u[0]] : [1, 0, 0]);
+  const q = [u[1] * p[2] - u[2] * p[1], u[2] * p[0] - u[0] * p[2], u[0] * p[1] - u[1] * p[0]];
+  return [0, 1, 2].map(k => (p[k] * cos(a) + q[k] * sin(a)) * R);
+};
+/**
+ * Fire that rises: from y0 to y1, r thick, bending to the side by sway. mats go from the hot foot to the cool tips, and
+ * the heat runs up through it; its outline only changes in `shapes` steps (every new outline costs boxes). rough = how
+ * ragged its edge is.
+ */
+const flame = (g, t, { x = 0, y0, y1, z = 0, r, sway = 1, rough = 0.6, seed = 1, mats, shapes = 2 }) => {
+  const s = floor(t * shapes) / shapes, reach = (X, Y, Z) => {
+    const k = (Y - y0) / (y1 - y0);
+    if (k < 0 || k > 1) return -9;
+    const wide = k < 0.28 ? 0.55 + 0.45 * smooth(-0.1, 0.28, k) : 1 - 0.97 * smooth(0.24, 1.02, k);
+    const n = noise(X * 0.42 + seed * 7, Y * 0.42 - s * 4, Z * 0.42, seed, 4);
+    return r * wide * (1 - rough * 0.5 + rough * n) - hypot(X - x - sway * k * sin(TAU * s + Y * 0.45 + seed), Z - z);
+  };
+  g.fill((X, Y, Z) => -reach(X, Y, Z), (X, Y, Z) => {
+    const cool = (Y - y0) / (y1 - y0) * 0.95 + (noise(X * 0.55, Y * 0.5 - t * 4, Z * 0.55, seed + 40, 4) - 0.5) * 0.95;
+    return mats[clamp(floor(cool * mats.length), 0, mats.length - 1)];
+  });
+};
+
+// ================================================================== VoidBorn
+
+// Void: a black hole. A black ball, a thin ring of bent light around it and a tilted, swirling disc of falling light.
+orb('EREBUS', 'Void', { frames: 10, time: 2 }, (g, t) => {
+  const n = unit([0.3, 1, 0.42]), side = unit([1, -0.3, 0]), up = unit([-0.13, -0.38, 1]);
+  const hot = mat(0xF3E2FF, { glow: 1, hi: 0xFFFFFF }), mid = mat(0xB46CFF, { glow: 1 }), deep = mat(0x6A1FE0, { glow: 0.9 }),
+    dark = mat(0x37108A, { glow: 0.8 });
+  g.fill(disc([0, 0, 0], n, 5.2, 8.6, 0.62), (x, y, z) => {
+    const a = atan2(x * up[0] + y * up[1] + z * up[2], x * side[0] + y * side[1] + z * side[2]), r = hypot(x, y, z);
+    const s = 0.5 + 0.5 * cos(2 * a + r * 1.15 - TAU * t) - (r - 5.2) * 0.11;
+    return s > 0.72 ? hot : s > 0.42 ? mid : s > 0.12 ? deep : r < 7.6 ? dark : null;
+  });
+  g.fill(ring([0, 0, 0], [0, 0, 1], 5.15, 0.72), mat(0xD6A8FF, { glow: 1, hi: 0xFFFFFF }), (x, y) => 0.25 * cos(3 * atan2(y, x) - TAU * t));
+  g.fill(ball(0, 0, 0, 4.6), mat(0x12051F, { lo: 0x07020D, hi: 0x2C1450 }));
+});
+
+// Eclipse: the black moon in front of the sun: a crown of fire that flickers all around it, and the diamond ring.
+orb('UMBRA', 'Eclipse', { frames: 10, time: 2 }, (g, t) => {
+  const core = mat(0xFFF1C4, { glow: 1, hi: 0xFFFFFF }), gold = mat(0xFFB43C, { glow: 1 }), fire = mat(0xFF7A14, { glow: 1 }),
+    ember = mat(0xC43A08, { glow: 0.8 });
+  g.fill(disc([0, 0, -0.5], [0, 0, 1], 0, 8.4, 1.1), (x, y, z) => {
+    const a = atan2(y, x), r = hypot(x, y);
+    const ray = 0.55 * abs(cos(a * 4)) + 0.45 * noise(cos(a) * 2.2 + 9, sin(a) * 2.2 + t * 4, 3, 5, 4);
+    const edge = 5.4 + 2.9 * ray;
+    if (r > edge || (abs(z + 0.5) > 0.6 && r > edge - 1.4)) return null;
+    const k = (r - 4.6) / (edge - 4.6);
+    return k < 0.22 ? core : k < 0.5 ? gold : k < 0.8 ? fire : ember;
+  });
+  g.fill(ball(0, 0, 0, 4.75), mat(0x1C1512, { lo: 0x0A0706, hi: 0x4A3324 }), (x, y, z) => (noise(x * 0.5, y * 0.5, z * 0.5, 4) - 0.5) * 0.5);
+  g.fill(ring([0, 0, 0], [0, 0, 1], 4.7, 0.62), core);
+  g.fill(ball(3.4, 3.4, 1.6, 0.9 + 0.35 * wave(t)), mat(0xFFFFFF, { glow: 1 }));
+});
+
+// ================================================================== Mythic
+
+// Starfall: a falling star with long spikes of light, cracked by violet lightning.
+orb('STARFALL', 'Starfall', { n: 20, frames: 8, time: 2 }, (g, t) => {
+  const gold = mat(0xFFC21C, { lo: 0xC26A06, hi: 0xFFF7C4, gloss: 1 }), orange = mat(0xFF8A1F, { lo: 0xA84406, hi: 0xFFD08A }),
+    hot = mat(0xFFFFFF, { glow: 1 }), violet = mat(0x9A4DFF, { glow: 1, hi: 0xE6CCFF });
+  // five long points, every one a ridge with a light side and a dark side
+  const R = 10.6, r = 4.5, s36 = sin(PI / 5), c36 = cos(PI / 5);
+  const turn = (x, y) => frac(atan2(x, y) / TAU * 5 + 0.5) - 0.5;
+  const reach = (x, y) => { const a = abs(turn(x, y)) * TAU / 5; return R * r * s36 / (cos(a) * r * s36 - sin(a) * (r * c36 - R)); };
+  const at = (x, y) => hypot(x, y + 0.6) / reach(x, y + 0.6);
+  g.fill((x, y, z) => { const q = at(x, y); return max((q - 1) * 5, abs(z) - 0.7 - 4.6 * (1 - q)); }, (x, y) => (at(x, y) > 0.82 ? orange : gold),
+    (x, y) => (turn(x, y + 0.6) > 0 ? -0.24 : 0.2) + (frac(hypot(x, y) / 11 - t) < 0.16 ? 0.4 : 0));
+  // violet lightning runs over it from the gem in its heart
+  g.tint((x, y) => at(x, y) - 0.86, (x, y, z) => {
+    const v = noise(x * 0.42 + 3, y * 0.42, z > 0 ? 1.5 : 7.5, 21);
+    return abs(v - 0.5) < 0.045 ? (hash(floor(x), floor(y), floor(t * 8), 5) > 0.3 ? violet : hot) : null;
+  });
+  g.fill(any(ball(0, -0.6, 4, 2.2), ball(0, -0.6, -4, 2.2)), violet, (x, y, z) => (x < 0 && y > -0.4 ? 0.4 : 0));
+  for (let i = 0; i < 6; i++) {
+    const a = i / 6 * TAU + 0.5, k = frac(t + i * 0.37);
+    if (k < 0.5) g.dot(cos(a) * (6.5 + 3 * k), sin(a) * (6.5 + 3 * k), i % 2 ? 3.5 : -3.5, i % 3 ? violet : hot);
+  }
+});
+
+// Pandora: the box, its lid lifted by the chaos inside.
+orb('PANDORA', 'Pandora', { frames: 12, time: 2 }, (g, t) => {
+  const wood = mat(0x5A1846, { lo: 0x2A0A28, hi: 0xA83A7C }), trim = mat(0xFFC93C, { lo: 0xA8650A, hi: 0xFFF3B0, gloss: 1 });
+  const glowing = s => mat(hsv(frac(s), 0.75, 1), { glow: 1 });
+  // the light that escapes: it runs through every colour and never looks the same twice
+  g.fill(box(-5, -1, -5, 5, 2, 5), (x, y, z) => glowing(t + atan2(z, x) / TAU + y * 0.08));
+  for (let i = 0; i < 14; i++) {
+    const a = hash(i, 1, 0, 3) * TAU, k = frac(t + hash(i, 2, 0, 3)), r = 5.2 + 2.2 * k;
+    const y = -0.5 + 8.2 * k * (0.35 + 0.65 * hash(i, 3, 0, 3));
+    if (k < 0.92) g.dot(cos(a + k * 2) * r, y, sin(a + k * 2) * r, glowing(hash(i, 4, 0, 3) + t));
+  }
+  g.fill(box(-6, -8, -6, 6, -1, 6), wood, (x, y) => (floor(y) % 3 === 0 ? -0.25 : 0));
+  g.fill(all(box(-6, -8, -6, 6, -1, 6), (x, y, z) => (abs(x) > 5 && abs(z) > 5) || y < -7 || y > -2 ? -1 : 1), trim);
+  g.fill(box(-2, -6, 5, 2, -2, 7), trim);
+  g.fill(any(ball(0, -3.5, 7, 0.9), box(-0.5, -5.5, 6, 0.5, -3.5, 7.4)), mat(0x1A0614));
+  const lift = floor(1.2 + 0.8 * wave(t) + 0.5);
+  const lid = box(-6, 2 + lift, -6, 6, 6 + lift, 6), round = (x, y, z) => hypot(y - lift - 1.4, z * 0.78) - 5;
+  g.fill(all(lid, round), wood, x => (floor(x) % 3 === 0 ? -0.25 : 0));
+  g.fill(all(lid, round, (x, y) => abs(x) > 5 || abs(x) < 1 || y - lift < 3 ? -1 : 1), trim);
+});
+
+// Aeon: an hourglass of gold and glass whose sand never stops.
+orb('AEON', 'Aeon', { frames: 8, time: 3 }, (g, t) => {
+  const gold = mat(0xF2B33D, { lo: 0x8F5A10, hi: 0xFFF2C0, gloss: 1 }), teal = mat(0x2EC4B6, { lo: 0x0F6E6A, hi: 0xB6FFF4, gloss: 1 }),
+    glass = mat(0xCFF7F2, { a: 74, glow: 0.7 }), sand = mat(0xFFD98A, { lo: 0xD08A2E, hi: 0xFFFFFF, grain: 0.35, glow: 0.35 });
+  const bulb = y => 0.95 + 3.9 * smooth(0, 4.6, abs(y));
+  g.fill((x, y, z) => max(hypot(x, z) - bulb(y), abs(y) - 6), glass);
+  g.fill((x, y, z) => max(hypot(x, z) - bulb(y) + 0.95, abs(y) - 6, y > 0 ? y - 3.2 + 0.18 * hypot(x, z) : y + 2.4 + 0.75 * hypot(x, z)), sand,
+    (x, y) => (frac(y / 8 + t) < 0.25 ? 0.25 : 0));
+  g.fill(box(-0.5, -6, -0.5, 0.5, 3, 0.5), sand, (x, y) => (frac((y + 8) / 4 + t * 2) < 0.5 ? 0.4 : -0.1));
+  g.fill((x, y, z) => max(hypot(x, z) - 6.2, 6 - abs(y), abs(y) - 7), gold);
+  g.fill((x, y, z) => max(hypot(x, z) - 5, 7 - abs(y), abs(y) - 8), teal);
+  for (const [x, z] of [[4.3, 4.3], [-4.3, 4.3], [4.3, -4.3], [-4.3, -4.3]]) {
+    g.fill(rod([x, -6, z], [x, 6, z], 0.62), gold);
+    g.fill(ball(x, 0, z, 1.05), teal);
+  }
+});
+
+// Odinson: the hammer of the thunder god, runes lit, lightning crawling over it.
+orb('ODINSON', 'Odinson', { frames: 8, time: 2 }, (g, t, f) => {
+  const steel = mat(0x8FA9C4, { lo: 0x33475F, hi: 0xF2FAFF, gloss: 1 }), dark = mat(0x3A4C68, { lo: 0x18223A, hi: 0x7C98BC }),
+    gold = mat(0xE8B63C, { lo: 0x8A5A10, hi: 0xFFF3B8, gloss: 1 }), wrap = mat(0x6B4226, { lo: 0x2E1A10, hi: 0xB57A4A });
+  g.fill(box(-1, -8, -1, 1, 1, 1), wrap, (x, y) => (floor(y + 8) % 2 ? -0.22 : 0.08));
+  g.fill(box(-1.5, -8, -1.5, 1.5, -7, 1.5), gold);
+  g.fill(all(box(-7, 0, -4, 7, 7, 4), (x, y, z) => abs(y - 3.5) + abs(z) - 6.2), steel);
+  g.fill(all(box(-8, 1, -3, 8, 6, 3), (x, y, z) => abs(y - 3.5) + abs(z) - 4.4), steel);
+  g.fill(box(-3, 0, -4, 3, 7, 4), dark);
+  g.fill(all(any(box(-4, 0, -4, -3, 7, 4), box(3, 0, -4, 4, 7, 4)), (x, y, z) => abs(y - 3.5) + abs(z) - 6.2), gold);
+  const spark = mat(0xBFEFFF, { glow: 1, hi: 0xFFFFFF }), key = { '#': mat(wave(t) > 0.5 ? 0xFFF07A : 0x9FE4FF, { glow: 1, hi: 0xFFFFFF }) };
+  g.art(-1.5, 5.5, ['#  ', '## ', '# #', '## ', '#  '], key);
+  g.fill(box(-1, 7, -1, 1, 8, 1), gold);
+  // lightning: a new jagged path every frame
+  for (let b = 0; b < 3; b++) {
+    let x = b === 1 ? 7.5 : -7.5, y = hash(f, b, 1, 8) * 6 + 0.5, z = (hash(f, b, 2, 8) - 0.5) * 7;
+    for (let i = 0; i < 9; i++) {
+      g.dot(x, clamp(y, -0.5, 7.5), clamp(z, -4.5, 4.5) + (z > 0 ? 0.6 : -0.6), spark);
+      x += b === 1 ? -1 : 1;
+      y += (hash(f, b, i, 9) - 0.5) * 3.2;
+      z += (hash(f, b, i, 10) - 0.5) * 2;
+    }
+  }
+});
+
+// Fenrir: the great wolf, eyes burning red, a broken chain still around its neck.
+orb('FENRIR', 'Fenrir', { n: 20, frames: 6, time: 4 }, (g, t) => {
+  const fur = mat(0x9AA6BC, { lo: 0x4A5470, hi: 0xF0F5FF, grain: 0.08 }), dark = mat(0x4C5670, { lo: 0x232A3E, hi: 0x8E9BB8, grain: 0.08 }),
+    pale = mat(0xE4EAF4, { lo: 0x98A3BC, hi: 0xFFFFFF }), black = mat(0x12141C, { hi: 0x4A5066, gloss: 1 }),
+    tooth = mat(0xFFFFFF, { lo: 0xD8D8CC, glow: 0.4 }), iron = mat(0x7A808C, { lo: 0x33363F, hi: 0xE8EDF5, gloss: 1 });
+  g.fill(ell(0, -6.6, -4, 6.6, 3.6, 4.6), dark);
+  g.fill(ell(0, 1, -3, 5.8, 5, 5.2), fur);
+  // the cheeks: long tufts of fur
+  g.fill(both(any(rod([4.4, 0, -2.5], [8.4, -3.6, -3], 2.4, 0.4), rod([4, -2, -2], [7, -7, -2.5], 2.3, 0.4), rod([2.6, -3.4, -1.5], [4.2, -8.6, -2], 2, 0.4))), pale);
+  // tall ears
+  g.fill(both((x, y, z) => max(abs(x - 3.6 - (y - 3) * 0.2) - 2.7 * (1 - (y - 3) / 6), 3 - y, y - 8.6, abs(z + 3.2 + (y - 3) * 0.2) - 1.1)), dark);
+  g.fill(both((x, y, z) => max(abs(x - 3.8 - (y - 3) * 0.2) - 1.7 * (1 - (y - 3) / 4.4), 4 - y, y - 7, abs(z + 2 + (y - 3) * 0.2) - 0.7)), mat(0xB06A7C, { lo: 0x6E3A4C }));
+  // the dark mask down the forehead, and the long snout
+  g.tint((x, y, z) => max(abs(x) - 0.9 - max(0, y - 0.5) * 0.62, -1 - y, -z - 2), dark);
+  g.fill(rod([0, -2.2, 1], [0, -2.9, 7], 2.7, 2.1), pale);
+  g.fill(box(-1, -1.6, 0, 1, 0, 8), dark);
+  g.fill(box(-1, -2, 8, 1, 0, 10), black);
+  g.fill(box(-2, -5, 2, 2, -4, 8), mat(0x6A1020, { lo: 0x3A0812 }));
+  g.fill(rod([0, -6, 1], [0, -6.2, 5.6], 1.9, 1.3), dark);
+  g.dots(1.5, -4.5, 7.5, tooth).dots(1.5, -5.5, 7.5, tooth).dots(1.5, -4.5, 5.5, tooth).dots(1.5, -4.5, 3.5, tooth).dots(0.5, -4.5, 6.5, tooth);
+  // burning eyes under heavy brows
+  const eye = mat(wave(t) > 0.1 ? 0xFF2A1F : 0x9A1010, { glow: 1, hi: 0xFFB090 });
+  g.arts(2.5, 2.5, ['  #', ' ##', '#ee', 'e  '].map(r => r), { '#': dark, e: eye });
+  // what is left of the chain the gods forged
+  for (let i = 0; i < 18; i++) {
+    const a = i / 18 * TAU;
+    g.fill(ball(cos(a) * 6.9, -7.6, -4 + sin(a) * 4.9, i % 2 ? 1.05 : 0.7), iron);
+  }
+  g.fill(any(ball(2.4, -8.6, 1.6, 0.9), ball(3, -9.6, 1.8, 0.7)), iron);
+});
+
+// Djinn: a golden lamp, and what lives in it pouring out as smoke.
+orb('DJINN', 'Djinn', { frames: 10, time: 2 }, (g, t) => {
+  const gold = mat(0xF7B733, { lo: 0x94550C, hi: 0xFFF6C8, gloss: 1.2 }), band = mat(0x5B1F8E, { lo: 0x2C0B4D, hi: 0xB06CE8, gloss: 1 }),
+    gem = mat(0x2EF2E2, { glow: 0.7, hi: 0xFFFFFF });
+  g.fill(ell(-0.5, -3.6, 0, 5.2, 2.9, 3.9), gold);
+  g.tint((x, y) => abs(y + 3.5) - 0.55, band);
+  g.fill((x, y, z) => max(hypot(x + 0.5, z) - 2.6 + (y + 8) * 0.55, -8 - y, y + 6), gold);
+  g.fill(disc([-0.5, -7.5, 0], [0, 1, 0], 0, 3.4, 0.5), gold);
+  g.fill(any(ell(-0.5, -0.9, 0, 2.7, 1.1, 2.4), ball(-0.5, 0.6, 0, 0.85)), gold);
+  g.fill(bend(curve([[4, -4, 0], [6, -3.2, 0], [6.6, -1.4, 0], [7.6, -0.6, 0]]), 1.35, 0.8), gold);
+  g.fill(bend(curve([[-5, -2.4, 0], [-7.2, -1.8, 0], [-7.3, -4.4, 0], [-5, -5, 0]]), 0.62), gold);
+  // a gem on both sides: next to a player its spout points forward, so one side faces them and the other everyone else
+  g.fill(any(ball(-0.5, -3.5, 3.9, 0.95), ball(-0.5, -3.5, -3.9, 0.95)), gem);
+  // the smoke: it winds up out of the spout and gathers above the lamp
+  const smoke = [mat(0x2EF2E2, { glow: 0.8, hi: 0xE8FFFB }), mat(0x17A9B8, { glow: 0.6 }), mat(0x7A3BC4, { glow: 0.6 })];
+  const path = k => {
+    const a = k * 9 - TAU * t, r = 0.4 + 2.6 * k;
+    return [6.6 - 8.6 * smooth(0, 0.8, k) + cos(a) * r * 0.55, 7.2 * k, sin(a) * r];
+  };
+  for (let i = 0; i <= 40; i++) {
+    const k = i / 40, p = path(k), r = 0.55 + 1.75 * k * (1 - 0.35 * k);
+    g.fill(ball(p[0], p[1], p[2], r), (x, y, z) => smoke[floor(noise(x * 0.5, y * 0.5 - t * 4, z * 0.5, 12, 4) * 2.99)]);
+  }
+});
+
+// ================================================================== Legendary
+
+// Cipher: the zero at the end of everything, breaking up like a bad signal.
+orb('CIPHER', 'Cipher', { frames: 10, time: 2 }, (g, t, f) => {
+  const white = mat(0xF4F6F8, { lo: 0x9AA4B0, hi: 0xFFFFFF, gloss: 1 }), bit = mat(0x2A2D33, { lo: 0x101216, hi: 0x5A6068 }),
+    teal = mat(0x3DFFD8, { glow: 0.9, hi: 0xE6FFF9 });
+  const off = y => { const band = floor((y + 8) / 2); return f < 6 ? 0 : hash(band, f, 0, 31) < 0.42 ? floor(hash(band, f, 1, 31) * 5) - 2 : 0; };
+  g.fill((x, y, z) => ring([0, 0, 0], [0, 0, 1], 5.1, 1.75)((x - off(y)) * 1.12, y * 0.95, z), white);
+  g.fill((x, y, z) => rod([-6, -7, 0], [6, 7, 0], 1.05)(x + off(y), y, z), teal);
+  g.tint(box(-8, -8, -8, 8, 8, 8), (x, y, z) => hash(floor(x / 2), floor(y / 2), floor(z / 2) + (f >= 6 ? f : 0), 32) < 0.13 ? bit : null);
+  for (let i = 0; i < 9; i++) {
+    const x = floor((hash(i, 1, 0, 33) - 0.5) * 15) + 0.5, y = floor((hash(i, 2, 0, 33) - 0.5) * 15) + 0.5, z = floor((hash(i, 3, 0, 33) - 0.5) * 9) + 0.5;
+    if (frac(t + hash(i, 4, 0, 33)) < 0.6) g.dot(x, y, z, i % 3 ? teal : bit);
+  }
+});
+
+// Ashborn: the phoenix, wings raised, burning from white in its heart to red at the tips.
+orb('ASHBORN', 'Ashborn', { n: 20, frames: 8, time: 2 }, (g, t) => {
+  const heat = [mat(0xFFF6C0, { glow: 0.8, hi: 0xFFFFFF }), mat(0xFFD23C, { glow: 0.7 }), mat(0xFF9A1C, { glow: 0.6 }), mat(0xFF5E0A, { glow: 0.55 }),
+    mat(0xE02A06, { glow: 0.45 })];
+  const flap = 0.7 * sin(TAU * t), burn = (x, y, z) => {
+    const d = hypot(x, y - 1) / 9.4 + (noise(x * 0.5, y * 0.5 - t * 4, z * 0.5, 41, 4) - 0.5) * 0.42;
+    return heat[clamp(floor(d * 5.4), 0, 4)];
+  };
+  const thin = s => (x, y, z) => s(x, y, z * 1.25);
+  // the tail
+  g.fill(thin(any(rod([0, -1, -0.5], [0, -10, -1.5], 1.7, 0.3), both(any(rod([0.8, -2, -0.5], [3.6, -9.2, -1.5], 1.4, 0.3), rod([1.2, -1.5, -0.5], [6.2, -7, -1.5], 1.2, 0.3))))), burn);
+  // the wings: an arm and the feathers that hang from it
+  const arm = [[1.4, 1.6, 0], [4.4, 1.2 + flap * 0.4, -0.4], [7.2, 4.6 + flap, -0.8], [8.8, 9.4 + flap, -1]];
+  g.fill(thin(both(any(bend(curve(arm), 2, 0.8), rod([8, 7 + flap, -0.8], [10, 6.4 + flap, -1.2], 1.4, 0.4), rod([7.4, 5 + flap, -0.8], [10, 3 + flap, -1.2], 1.7, 0.4),
+    rod([6.4, 3.4 + flap, -0.6], [9, -0.4 + flap, -1.2], 1.8, 0.4), rod([5, 2 + flap * 0.6, -0.4], [7, -3.2 + flap, -1], 1.8, 0.4), rod([3.2, 1.4, -0.2], [4.4, -4.4, -0.8], 1.7, 0.4)))), burn);
+  g.fill(any(ell(0, 0.6, 0.4, 2.7, 3.7, 2.4), rod([0, 3, 0.6], [0, 5.6, 1], 1.7, 1.5), ball(0, 6, 1.2, 2)), burn);
+  g.fill(thin(any(rod([0, 7, 0.6], [0, 10, -0.6], 1, 0.3), both(rod([0.6, 7, 0.4], [2.4, 9.6, -0.8], 0.9, 0.3)))), burn);
+  g.fill(rod([0, 5.8, 2.6], [0, 5, 4.6], 0.95, 0.4), mat(0xFFE9A0, { lo: 0xC98A20, hi: 0xFFFFFF }));
+  g.dots(1.5, 6.5, 2.5, mat(0x3A0A02));
+});
+
+// Tengu: the war mask of the mountain spirit under a horned helmet, its long nose first.
+orb('TENGU', 'Tengu', { n: 20, frames: 6, time: 4 }, (g, t) => {
+  const steel = mat(0x2F3A6E, { lo: 0x141A38, hi: 0x7C8CD8, gloss: 1 }), plate = mat(0xA9B8FF, { lo: 0x5866B0, hi: 0xF2F6FF, gloss: 1 }),
+    gold = mat(0xF0C24A, { lo: 0x94651A, hi: 0xFFF8D0, gloss: 1 }), skin = mat(0xC8344A, { lo: 0x6A1426, hi: 0xFF8A90 }),
+    white = mat(0xF2F6FF, { lo: 0xA8B2D0, hi: 0xFFFFFF }), black = mat(0x10132A);
+  // the neck guard and the helmet
+  for (let i = 0; i < 3; i++) {
+    const y = 2 - i * 2.4;
+    g.fill((x, Y, z) => max(abs(hypot(x, (z + 1) * 1.05) - 6.6 - i * 0.75) - 0.9, Y - y - 1, y - 1.2 - Y, z - 2.6), i % 2 ? plate : steel);
+  }
+  g.fill(all(ell(0, 2.4, -1, 6.5, 6, 6.6), (x, y) => 1.4 - y), steel, (x, y, z) => (abs(frac(atan2(x, z + 1) / TAU * 12) - 0.5) < 0.12 ? 0.4 : 0));
+  g.fill(all(ell(0, 2, -1, 7.4, 2, 7.5), (x, y, z) => max(1 - y, y - 2.6, -z)), plate);
+  g.fill(ball(0, 8.4, -1, 1.2), gold);
+  // the crest: a crescent of gold
+  g.fill(both(bend(curve([[0, 4.4, 5.6], [2.6, 4.8, 6], [4.8, 7, 5.6], [5.4, 10, 4.8]]), 1.25, 0.35)), gold);
+  g.fill(ball(0, 4.4, 6, 1.4), gold);
+  // the mask
+  g.fill(ell(0, -2.8, 0.4, 5, 5, 4.8), skin);
+  g.fill(rod([0, -1.6, 4], [0, -0.9, 9.4], 1.35, 1), skin);
+  g.arts(1.5, 0.5, ['www ', ' wwww'], { w: white });
+  const eye = mat(wave(t) > 0.12 ? 0xFFE14D : 0xA8720A, { glow: 1, hi: 0xFFFFFF });
+  g.arts(1.5, -1.5, ['kke ', 'kkkk'].map(r => r), { k: black, e: eye });
+  g.dots(2.5, -1.5, 5.5, eye).dots(3.5, -1.5, 4.5, eye);
+  g.arts(0.5, -4.5, ['kkk', 'www', 'kk '], { k: black, w: white });
+  g.fill(any(rod([0, -6.6, 3], [0, -9.8, 3.4], 1.5, 0.3), both(any(rod([2, -6, 3], [3, -9.2, 3], 1.2, 0.3), rod([2, -3.8, 5], [4.6, -4.6, 4.6], 0.7, 0.4)))), white);
+});
+
+// Drakon: the last dragon of the End, violet fire behind its teeth.
+orb('DRAKON', 'Drakon', { n: 20, frames: 8, time: 2, zoom: 0.94 }, (g, t) => {
+  const scale = mat(0x7A2A96, { lo: 0x2C0A3E, hi: 0xD88AF0, grain: 0.1 }), dark = mat(0x3A1050, { lo: 0x180422, hi: 0x7E3AA0 }),
+    horn = mat(0xF0D8F4, { lo: 0x9A7AA8, hi: 0xFFFFFF }), belly = mat(0xC07ADA, { lo: 0x6E3488, hi: 0xF4D4FF }),
+    tooth = mat(0xFFFFFF, { lo: 0xD8CCD8, glow: 0.4 }), fire = [mat(0xFFF0FF, { glow: 1 }), mat(0xFF7AE8, { glow: 1 }), mat(0xC83CFF, { glow: 1 })];
+  g.fill(ell(0, -4.6, -5.4, 4.4, 4.6, 4.2), dark);
+  g.fill(ell(0, 0.8, -3, 5, 4.4, 5), scale);
+  g.fill(both(any(rod([3.6, -0.4, -3], [8.6, 1.6, -7], 1.9, 0.3), rod([3.6, -1.6, -3], [8.2, -2.4, -6.6], 1.8, 0.3), rod([3, -3, -3], [6.4, -6, -6], 1.6, 0.3))), dark);
+  g.fill(both(bend(curve([[2.6, 3.6, -3.4], [4, 6.6, -5], [5.4, 8.4, -7.4], [5.8, 9.8, -9.6]]), 1.8, 0.4)), horn);
+  // the snout, open over the fire
+  g.fill(rod([0, -0.4, 0], [0, -1, 7.4], 3.2, 2.3), scale);
+  g.fill(both(ell(1.7, 0.8, 8, 1, 1, 1.3)), scale);
+  g.dots(1.5, 0.5, 9.5, mat(0xFF4FD8, { glow: 1 }));
+  g.cut(box(-6, -4, 0.5, 6, -2.6, 10));
+  g.fill(box(-2, -4.4, -1, 2, -2.4, 7), (x, y, z) => fire[clamp(floor(noise(x * 0.6, z * 0.5 - t * 4, y, 51, 0) * 2 + frac(z * 0.2 - t) * 1.6), 0, 2)]);
+  g.fill(all(rod([0, -5.6, -1], [0, -5.4, 6.4], 2.6, 1.7), (x, y) => y + 4.3), belly);
+  for (const z of [2.5, 4.5, 6.5]) g.dots(2.5, -2.5, z, tooth).dots(1.5, -4.5, z - 0, tooth);
+  g.dots(1.5, -2.5, 8.5, tooth).dots(1.5, -3.5, 8.5, tooth);
+  // spikes along the skull, brows and eyes
+  for (let i = 0; i < 4; i++) g.fill(rod([0, 4.2 - i * 0.2, 0.5 - i * 2.4], [0, 7.4 - i * 0.5, -1.2 - i * 2.6], 1.1, 0.25), horn);
+  g.fill(both(rod([1.4, 2.4, 2.4], [5, 4.2, -1], 1.05, 0.7)), dark);
+  const eye = mat(0xFF4FD8, { glow: 1, hi: 0xFFFFFF });
+  g.fill(both(any(box(3, 1, 0, 5, 2.4, 2), box(4, 2, -1, 5.4, 3, 1))), eye);
+});
+
+// Reaper: a skull in the dark of its hood, and the scythe behind it.
+orb('REAPER', 'Reaper', { n: 20, frames: 8, time: 3 }, (g, t) => {
+  const cloth = mat(0x2A2C3A, { lo: 0x0C0D14, hi: 0x5E6480, grain: 0.06 }), hem = mat(0x3E4258, { lo: 0x16182A, hi: 0x868EB4 }),
+    bone = mat(0xE6E4D8, { lo: 0x8E8A7C, hi: 0xFFFFFF }), hole = mat(0x07080C, { hi: 0x14161E }), soul = mat(0x4DE8FF, { glow: 1, hi: 0xFFFFFF }),
+    steel = mat(0xB8C6D0, { lo: 0x56646E, hi: 0xFFFFFF, gloss: 1 }), wood = mat(0x4A3426, { lo: 0x20140E, hi: 0x8A6A50 });
+  // the scythe
+  g.fill(rod([7.6, -10, -5], [7.6, 9, -5], 0.75), wood);
+  g.fill((x, y, z) => max(bend(curve([[8, 8.6, -5], [3, 9.4, -5], [-3, 8, -5], [-7.6, 3.6, -5]]), 1.7, 0.3)(x, y, z), abs(z + 5) - 0.8), steel);
+  // the cloak and the hood
+  g.fill((x, y, z) => max(ell(0, -9, -1.5, 7.4, 6.4, 6)(x, y, z), -10 + 2.4 * noise(x * 0.8, 0, z * 0.8, 61) - y), cloth);
+  g.fill(any(ell(0, 0.4, -1.4, 6.2, 7.2, 6.2), rod([0, 6, -2], [0, 8.6, -3.4], 2, 0.6)), cloth);
+  g.cut(ell(0, -0.6, 6, 4.5, 5.5, 6.2));
+  g.fill(all(ell(0, 0, -1, 5.6, 6.4, 5.6), (x, y, z) => ell(0, -0.6, 6, 4.5, 5.5, 6.2)(x, y, z) - 0.6), hole);
+  g.tint((x, y, z) => max(abs(ell(0, -0.6, 6, 4.5, 5.5, 6.2)(x, y, z)) - 0.9, -z), hem);
+  // the skull
+  g.fill(ell(0, 0.8, 0.6, 3.7, 3.6, 3.6), bone);
+  g.fill(any(box(-2, -4, 0, 2, -1, 3.6), both(ell(2.4, -1, 2, 1.2, 1.2, 1.4))), bone);
+  g.arts(0.5, 1.5, [' ###', ' #s#', ' ## ', '#   ', '    ', 'o#o ', 'o#o '], { '#': hole, s: soul, o: bone });
+  const lit = wave(t);
+  if (lit > 0.35) g.dots(2.5, 0.5, 4.5, soul);
+  // souls drifting up around it
+  for (let i = 0; i < 5; i++) {
+    const k = frac(t + i / 5), a = i * 2.4 + k * 1.6;
+    if (k < 0.9) g.dot(cos(a) * 7.6, -7 + 14 * k, sin(a) * 6.4 + 1, soul);
+  }
+});
+
+// ================================================================== Epic
+
+// Seraph: one eye of light and six burning wings.
+orb('SERAPH', 'Seraph', { n: 20, frames: 8, time: 3 }, (g, t) => {
+  const white = mat(0xFFFDF2, { lo: 0xD9C48C, hi: 0xFFFFFF, glow: 0.3 }), gold = mat(0xFFC93C, { lo: 0xC07A14, hi: 0xFFF6C0, glow: 0.4 }),
+    halo = mat(0xFFE98A, { glow: 1, hi: 0xFFFFFF });
+  // three pairs of wings, every feather lit a little differently so it can be told from the next one
+  const beat = [0, 5, 0, -5][floor(t * 4)];
+  const wing = (list, z, swing) => list.forEach(([deg, l], i) => {
+    const a = (deg + swing) / 360 * TAU, q = z - i * 0.55;
+    g.fill(both((x, y, Z) => rod([cos(a) * 2, sin(a) * 2, q], [cos(a) * l, sin(a) * l, q - 1.4], 1.5, 0.55)(x, y, q + (Z - q) * 1.4)), (x, y) => (hypot(x, y) > l - 2.4 ? gold : white),
+      (x, y) => (i % 2 ? -0.34 : 0.05) - (hypot(x, y) < 4.4 ? 0.2 : 0));
+  });
+  wing([[-30, 8.8], [-45, 9.8], [-60, 8.6]], -1.6, -beat * 0.6);
+  wing([[82, 9.4], [67, 10.4], [52, 9]], -0.8, beat * 0.6);
+  wing([[26, 8.8], [11, 10.2], [-4, 9.4]], 0.4, beat);
+  g.fill(ball(0, 0, 0.6, 3.7), white);
+  g.fill(ring([0, 0, 3.2], [0, 0, 1], 2.2, 0.75), gold);
+  g.fill(ball(0, 0, 3, 1.5), mat(0xFFB020, { glow: 1, hi: 0xFFFFFF }));
+  g.fill(box(-0.5, -1.5, 3, 0.5, 1.5, 5), mat(0x5A2A00));
+  g.fill(ring([0, 8.6, -0.6], [0, 1, 0.35], 3.1, 0.62), halo);
+});
+
+// Nightfall: a blood-red crescent, and the drop that never stops falling from it.
+orb('NIGHTFALL', 'Nightfall', { n: 20, frames: 10, time: 2 }, (g, t) => {
+  const moon = mat(0xC41E3A, { lo: 0x5A0818, hi: 0xFF7A86, grain: 0.1 }), rim = mat(0xF02440, { glow: 0.7, hi: 0xFF9AA4 }), pit = mat(0x7A0F24, { lo: 0x3A0510, hi: 0xB83048 });
+  const hollow = (x, y) => hypot(x - 4.4, y - 2) - 7.4;
+  g.fill((x, y, z) => max(ball(0, 0, 0, 9.4)(x, y, z * 1.35), -hollow(x, y)), moon);
+  g.tint((x, y) => hollow(x, y) - 0.95, rim);
+  g.tint(any(ball(-6, 1.6, 4, 1.8), ball(-5, -4.6, 4.6, 1.5), ball(-2, -7.4, 3, 1.3), ball(-4, 5.8, 3.6, 1.3), ball(-6, 0, -5, 2), ball(-3, -6, -5, 1.6), ball(-4, 5, -4, 1.6)), pit);
+  // thorns along its back
+  for (let i = 0; i < 7; i++) {
+    const a = PI * (0.62 + i * 0.125);
+    g.fill(rod([cos(a) * 8, sin(a) * 8, 0], [cos(a) * 10.6, sin(a) * 10.6, 0], 1.3, 0.25), pit);
+  }
+  const k = frac(t), y = 6.6 - 15 * k * k;
+  g.fill(any(ball(4.2, y, 0, 1.15), rod([4.2, y, 0], [4.2, y + 2.2, 0], 0.9, 0.2)), rim);
+  for (let i = 0; i < 4; i++) {
+    const a = i * 1.7 + 0.4, r = 2.2 + i * 0.9;
+    if (frac(t + i * 0.27) < 0.5) g.dot(4 + cos(a) * r * 0.9, 2 + sin(a) * r, (i % 2) * 2 - 1.5, mat(0xFFB0B8, { glow: 1 }));
+  }
+});
+
+// Graviton: a dense violet star holding two moons on their rings.
+orb('GRAVITON', 'Graviton', { n: 20, frames: 8, time: 3 }, (g, t) => {
+  const core = mat(0x7A34D8, { lo: 0x2C1260, hi: 0xD8B0FF, gloss: 1.3 }), band = mat(0xC48CFF, { glow: 0.7, hi: 0xFFFFFF }),
+    line = mat(0x5E4A9C, { lo: 0x2E2458, hi: 0xA892E0 }), moon = mat(0xEFE0FF, { lo: 0x9A7ACC, hi: 0xFFFFFF, gloss: 1 });
+  const n1 = unit([0.5, 1, 0.28]), n2 = unit([-0.72, 0.62, 0.34]);
+  g.fill(ring([0, 0, 0], n1, 8.4, 0.62), line);
+  g.fill(ring([0, 0, 0], n2, 8.4, 0.62), line);
+  for (const [n, a0, way] of [[n1, 0, 1], [n2, 2.2, -1]]) {
+    // the moon, and the light it drags along its ring
+    for (let i = 5; i >= 0; i--) {
+      const p = onRing(n, 8.4, a0 + way * (TAU * t - i * 0.15));
+      if (i) g.tint(ball(p[0], p[1], p[2], 1.1), band);
+      else g.fill(ball(p[0], p[1], p[2], 1.7), moon);
+    }
+  }
+  g.fill(ball(0, 0, 0, 4.9), core);
+  g.tint(ball(0, 0, 0, 5.6), (x, y, z) => (sin(y * 1.5 + atan2(z, x) - TAU * t) > 0.78 ? band : null));
+});
+
+// Grimoire: the book that writes itself, its seal glowing.
+orb('GRIMOIRE', 'Grimoire', { frames: 8, time: 3 }, (g, t) => {
+  const cover = mat(0x5B34B8, { lo: 0x25125C, hi: 0xA98AF4, grain: 0.08 }), gold = mat(0xF2C04C, { lo: 0x94651A, hi: 0xFFF8D0, gloss: 1 }),
+    page = mat(0xFFF6DC, { lo: 0xC8B48C, hi: 0xFFFFFF }), glow = mat(0x3FD8FF, { glow: 1, hi: 0xFFFFFF }), dim = mat(0x1F86D8, { glow: 0.8 }), pink = mat(0xFF8CFF, { glow: 0.8 });
+  g.fill(box(-5, -6, -2, 6, 6, 2), page, (x, y, z) => (floor(z + 8) % 2 ? -0.28 : 0.05));
+  g.fill(any(box(-6, -7, 2, 6, 7, 3), box(-6, -7, -3, 6, 7, -2), (x, y, z) => max(hypot(x + 5, z) - 3, x + 5, abs(y) - 7)), cover);
+  g.tint((x, y, z) => max(-abs(y) + 4.4, x + 5, -7 - x), gold);
+  g.fill(any(...[2, -3].flatMap(z => [[4, 5], [4, -7], [-5, 5], [-5, -7]].map(([x, y]) => box(x, y, z, x + 2, y + 2, z + 1)))), gold);
+  g.fill(any(box(5, -1, -3, 7, 1, 3.6)), gold);
+  g.dot(6.5, 0.5, 0.5, pink);
+  // the seal: its ring lights up all the way around, its heart beats
+  const seal = [' .####. ', '.#    #.', '#  ##  #', '# #**# #', '# #**# #', '#  ##  #', '.#    #.', ' .####. '];
+  const heart = wave(t) > 0.4 ? pink : glow;
+  seal.forEach((row, j) => [...row].forEach((c, i) => {
+    const x = i - 4.5 + 1, y = 3.5 - j;
+    if (c === ' ') return;
+    const lit = frac(atan2(y, x) / TAU - t) < 0.45;
+    g.dot(x, y, 2.5, c === '*' ? heart : lit ? glow : dim);
+  }));
+  g.fill(any(box(1, -8, 0, 2, -5, 1), box(1, -8, 1, 2, -7, 2)), pink);
+});
+
+// Echo: a heart of sculk, and the scream that leaves it in rings, each one wider than the last.
+orb('ECHO', 'Echo', { n: 20, frames: 8, time: 2 }, (g, t) => {
+  const sculk = mat(0x0F4A54, { lo: 0x03161C, hi: 0x2E9AA0, grain: 0.15 }), soul = mat(0x4FF0E4, { glow: 1, hi: 0xFFFFFF }), pale = mat(0xE8FFFB, { glow: 1, hi: 0xFFFFFF }),
+    soft = mat(0x159FA4, { glow: 0.6 }), deep = mat(0x0B5A66, { lo: 0x042830, hi: 0x2A9AA0 });
+  g.fill(ball(0, 0, -5.4, 4.4), sculk);
+  g.tint(ball(0, 0, -5.4, 5.2), (x, y, z) => { const v = noise(x * 0.55, y * 0.55, z * 0.55, 101); return v > 0.62 ? (frac(v * 7 + t) < 0.55 ? soul : soft) : null; });
+  g.fill(ball(0, 0, -2.6, 2.2), (x, y) => (hypot(x, y) < 1.1 + wave(t) * 0.9 ? pale : soul));
+  // horns of sculk behind it
+  g.fill(any(rod([0, 3, -6], [0, 8, -8.6], 1.4, 0.4), both(any(rod([2.6, 2, -6], [6.6, 5.4, -8.6], 1.4, 0.4), rod([2.8, -1.6, -6], [6.8, -4.6, -8.6], 1.3, 0.4)))), sculk);
+  // the rings light up one after the other as the sound passes
+  [[4.4, -1.4], [5.9, 1.6], [7.5, 4.8], [9.1, 8.2]].forEach(([R, z], i) => {
+    const k = frac(t - i / 4 + 0.05), m = k < 0.26 ? pale : k < 0.5 ? soul : k < 0.76 ? soft : deep;
+    g.fill((x, y, Z) => ring([0, 0, z], [0, 0, 1], R, 0.9)(x, y, Z), m);
+  });
+});
+
+// Alchemist: a round flask of something that should not be drunk.
+orb('ALCHEMIST', 'Alchemist', { frames: 8, time: 3 }, (g, t) => {
+  const glass = mat(0xDDF4FF, { a: 80, glow: 0.8 }), brew = mat(0xE040FB, { lo: 0x8A1CB0, hi: 0xFFC8FF, glow: 0.55 }), top = mat(0xFF9CFF, { glow: 0.9 }),
+    acid = mat(0x8CFF1E, { glow: 1, hi: 0xF0FFC0 }), cork = mat(0xA8743C, { lo: 0x5C3A1A, hi: 0xE0B47C, grain: 0.2 }), gold = mat(0xF2C04C, { lo: 0x94651A, hi: 0xFFF8D0, gloss: 1 });
+  g.fill(any(ball(0, -2.4, 0, 5.6), (x, y, z) => max(hypot(x, z) - 1.9, -y, y - 5.4)), glass);
+  const tilt = 0.35 * sin(TAU * t);
+  g.fill((x, y, z) => max(ball(0, -2.4, 0, 4.8)(x, y, z), y + 0.6 - tilt * x * 0.35), brew);
+  g.tint((x, y, z) => max(abs(y + 1.1 - tilt * x * 0.35) - 0.5, hypot(x, y + 2.4, z) - 4.8), top);
+  for (let i = 0; i < 9; i++) {
+    const k = frac(t + i / 9), a = i * 2.4, r = 1 + 2.9 * hash(i, 1, 0, 111);
+    g.dot(cos(a) * r, -6 + 5.4 * k, sin(a) * r, acid);
+    if (i < 4) g.dot(cos(a) * 4.4 * cos(k), -6 + 5 * k, abs(sin(a)) * 4.2, acid);
+  }
+  g.fill((x, y, z) => max(abs(hypot(x, z) - 2) - 0.7, 4 - y, y - 5), gold);
+  g.fill((x, y, z) => max(hypot(x, z) - 1.7, 5 - y, y - 8), cork);
+  g.fill(disc([0, -7.6, 0], [0, 1, 0], 0, 3.4, 0.5), gold);
+});
+
+// ================================================================== Rare
+
+// Wraith: a torn cloak of smoke with two eyes in it and nothing else.
+orb('WRAITH', 'Wraith', { n: 20, frames: 8, time: 3 }, (g, t) => {
+  const smoke = [mat(0xB9B9D6, { lo: 0x6A6A90, hi: 0xF0F0FF }), mat(0x7E7EA2, { lo: 0x3C3C5A, hi: 0xB8B8DC }), mat(0x4C4C6C, { lo: 0x20203A, hi: 0x8080A8 }), mat(0x2C2C44, { lo: 0x10101E, hi: 0x54547A })];
+  const hole = mat(0x06060C, { hi: 0x12121E }), eye = mat(0xE6E6FF, { glow: 1, hi: 0xFFFFFF });
+  g.fill((x, y, z) => {
+    const a = atan2(z, x), top = y > 2 ? 6.2 * Math.sqrt(max(0, 1 - ((y - 2) / 7) ** 2)) : 6.2 + (2 - y) * 0.14;
+    const torn = -9.6 + 5.6 * noise(cos(a) * 2.6 + 5, 1, sin(a) * 2.6, 131) + 1.2 * sin(a * 5);
+    return max(hypot(x, z * 1.06) - top - 0.5 * sin(y * 0.8 + a * 3), torn - y);
+  }, (x, y, z) => smoke[clamp(floor((4 - y) / 4 + 1.8 * (noise(x * 0.5, y * 0.5 + t * 4, z * 0.5, 132, 4) - 0.4)), 0, 3)]);
+  g.cut((x, y, z) => max(hypot(x, z) - 4.6, y + 4));
+  g.fill(ell(0, 2.4, 4.4, 4, 4.2, 2.6), hole);
+  g.fill(both(rod([1.4, 2.2, 5.6], [2.9, 3.2, 5.2], 0.95, 0.75)), eye);
+  // two hands of smoke reaching out
+  const reach = t < 0.5 ? 0 : 1;
+  g.fill(both(any(rod([5.6, -1, 1.4], [6.4, -2.4 + reach, 6.6], 1.5, 0.8), rod([6.4, -2.4 + reach, 6.6], [5.4, -4 + reach, 8.8], 0.75, 0.3), rod([6.6, -2.4 + reach, 6.6], [7.4, -3.8 + reach, 8.8], 0.75, 0.3))), smoke[1]);
+});
+
+// Vampire: a heart's worth of blood on bat wings.
+orb('VAMPIRE', 'Vampire', { n: 20, frames: 8, time: 3 }, (g, t) => {
+  const blood = mat(0xD0002A, { lo: 0x5A0014, hi: 0xFF8A9C, gloss: 1.8 }), wing = mat(0x3A0A18, { lo: 0x180208, hi: 0x7E2440 }), bone = mat(0x641A2E, { lo: 0x2C0612, hi: 0xB04A64 }),
+    fang = mat(0xFFFFFF, { lo: 0xE0D0D0, glow: 0.3 });
+  // the wings beat like a heart
+  const beat = t < 0.18 ? 1 : t > 0.32 && t < 0.48 ? 0.7 : 0;
+  g.fill(both((x, y, z) => {
+    const up = y - beat * (x - 3) * 0.22, edge = 7.4 - 0.32 * (x - 6.2) ** 2 * (x > 6.2 ? 0.55 : 0.35);
+    const scallop = -1.8 + 2.2 * abs(sin((x - 2.6) * 1.02));
+    return max(2 - x, x - 10, up - edge, scallop - up, abs(z + 1.4 + (x - 3) * 0.18) - 0.6);
+  }), wing);
+  g.fill(both((x, y, z) => { const up = y - beat * (x - 3) * 0.22; return any(rod([2.6, 1, -1.4], [5.8, 7, -2], 0.75, 0.6), rod([5.8, 7, -2], [9.6, 3, -2.6], 0.65, 0.4), rod([5.8, 7, -2], [6.2, 0.4, -2], 0.55, 0.35))(x, up, z); }), bone);
+  g.fill(both((x, y, z) => ball(5.8, 7.6 + beat * 0.6, -2, 0.8)(x, y, z)), bone);
+  const swell = beat * 0.35;
+  g.fill((x, y, z) => {
+    const Y = y + 2.6, r = 4.9 + swell;
+    return Y < 0 ? hypot(x, Y, z) - r : hypot(x, z) - r * Math.pow(max(0, 1 - Y / 11.2), 0.86) * (1 - 0.12 * sin(Y * 0.28));
+  }, blood);
+  // a bite: two punctures, still running
+  g.fill(both(ball(1.5, -1.6, 4, 1)), fang);
+  g.fill(both(any(ball(1.5, -1.6, 4.7, 0.6), rod([1.5, -2.6, 4.6], [1.5, -5 - 2 * frac(t), 4.2], 0.7, 0.5))), mat(0x5A0012));
+});
+
+// Geode: plain rock outside, a cave of amethyst inside.
+orb('GEODE', 'Geode', { n: 20, frames: 8, time: 3 }, (g, t) => {
+  const rock = mat(0x6E6470, { lo: 0x332C3A, hi: 0xB4A8B4, grain: 0.3 }), rind = mat(0xF2E8F4, { lo: 0xB4A0C0, hi: 0xFFFFFF }), band = mat(0x7B3FD1, { lo: 0x3C1878, hi: 0xC090FF }),
+    deep = mat(0x4A1E94, { lo: 0x240A54, hi: 0x9A60E8 }), crystal = mat(0xE58CFF, { lo: 0x9A3CD4, hi: 0xFFF0FF, glow: 0.25, gloss: 1 });
+  const lump = (x, y, z) => 1.5 * (noise(x * 0.36, y * 0.36, z * 0.36, 141) - 0.5);
+  const shine = (x, y) => (frac((x + y) * 0.07 - t) < 0.1 ? 0.5 : 0);
+  g.fill((x, y, z) => ball(0, 0, 0, 9)(x, y, z) + lump(x, y, z), (x, y, z) => { const r = hypot(x, y, z); return r > 7.5 ? rock : r > 6.6 ? rind : r > 5.7 ? band : deep; });
+  g.cut((x, y, z) => ball(2.6, 2.8, 8.4, 8.4)(x, y, z) + 0.5 * lump(x * 2, y * 2, z * 2));
+  g.fill(any(ball(-3.4, -3.4, -1, 3.4)), deep);
+  for (const [a, b, r] of [[[-2, -3, -2.4], [2.4, 1.6, 6.4], 1.7], [[-4, -1, -2], [-2.4, 4.6, 4.4], 1.45], [[0, -4.4, -1], [3.4, -2.2, 5.8], 1.4], [[1, 1, -3.6], [5.2, 5.2, 1.8], 1.4],
+    [[-4, -4, 0], [-3, -2.4, 5.8], 1.2], [[3, -3.4, -2], [6.4, -0.4, 2.6], 1.15], [[-2, 2, -4], [0.8, 6.8, 0.6], 1.2]]) g.fill(gem(a, b, r, 0.62), crystal, shine);
+  // its back is cracked and lets the light of the cave out: that is the side its own player sees
+  const lava = mat(0xE58CFF, { lo: 0x9A3CD4, hi: 0xFFF0FF, glow: 0.9 });
+  g.tint((x, y, z) => max(7.2 - hypot(x, y, z), z + 1.5), (x, y, z) => {
+    const v = abs(noise(x * 0.3, y * 0.3, z * 0.3, 143) - 0.5);
+    return v < 0.03 ? lava : v < 0.075 ? band : null;
+  }, (x, y) => (frac((x + y) * 0.07 - t) < 0.12 ? 0.35 : 0));
+});
+
+// Miasma: the plague doctor's mask, breathing the sickness it came to cure.
+orb('MIASMA', 'Miasma', { n: 20, frames: 8, time: 3 }, (g, t) => {
+  const felt = mat(0x2A3324, { lo: 0x10160E, hi: 0x5E7050, grain: 0.06 }), band = mat(0x7A8C2C, { lo: 0x3E4A12, hi: 0xC8DC5C }), leather = mat(0xC9B98A, { lo: 0x7A6A42, hi: 0xFFF2CC }),
+    dark = mat(0x3E3522, { lo: 0x1C160C, hi: 0x7A6A4A }), brass = mat(0xD9A83A, { lo: 0x7C5614, hi: 0xFFEFB0, gloss: 1 }), lens = mat(0xC8FF3C, { glow: 1, hi: 0xFFFFFF }),
+    gas = [mat(0xB6E83A, { a: 150, glow: 0.8 }), mat(0x86BE2A, { a: 150, glow: 0.7 })];
+  g.fill(ell(0, -7.4, -2, 6.8, 4, 5.4), felt);
+  g.fill(ell(0, -1, -1.6, 5, 5.8, 5.4), leather);
+  g.tint((x, y, z) => max(z + 1.4, -9 - y), dark);
+  // the hat
+  g.fill(disc([0, 4, -1.4], [0, 1, -0.04], 0, 8.7, 0.7), felt);
+  g.fill((x, y, z) => max(hypot(x, (z + 1.4) * 1.02) - 5 + (y - 4) * 0.12, 4 - y, y - 9.4), felt);
+  g.fill((x, y, z) => max(abs(hypot(x, (z + 1.4) * 1.02) - 4.9) - 0.6, 4.4 - y, y - 6), band);
+  // the beak, stitched down the middle
+  g.fill(bend(curve([[0, -1.4, 1.6], [0, -1.6, 5], [0, -3, 8], [0, -5.4, 9.6]]), 3, 0.7), leather);
+  g.tint((x, y, z) => max(abs(x) - 1, 3 - z, -2 - y + (z - 3) * -0.5), (x, y, z) => (floor(z) % 2 ? dark : null));
+  g.dots(1.5, -3.5, 7.5, dark);
+  g.fill(both(ring([2.9, 0.9, 2.9], [0.45, 0.05, 1], 1.7, 0.75)), brass);
+  g.fill(both(ball(2.9, 0.9, 2.7, 1.45)), lens, () => (wave(t) < 0.15 ? -0.4 : 0));
+  // the breath of the plague
+  for (let i = 0; i < 6; i++) {
+    const k = frac(t + i / 6), a = i * 1.9, x = floor(cos(a) * (2 + 5.6 * k)), y = floor(-8 + 6 * k * (i % 2 ? 1 : 0.5)), z = floor(6.6 + sin(a) * 2 - 1.4 * k);
+    if (k < 0.92) g.fill(box(x, y, z, x + 2, y + 2, z + 2), gas[i % 2]);
+  }
+});
+
+// Volt: a caged storm, a new path of lightning every blink.
+orb('VOLT', 'Volt', { n: 20, frames: 4, time: 2 }, (g, t, f) => {
+  const cap = mat(0x16315E, { lo: 0x0A1A3F, hi: 0x5C86D0, gloss: 1 }), copper = mat(0xE08848, { lo: 0x7A3A14, hi: 0xFFD8B0, gloss: 1 }), white = mat(0xFFFFFF, { glow: 1 }),
+    cyan = mat(0x2AF0FF, { glow: 1, hi: 0xE8FFFF }), blue = mat(0x1490E0, { glow: 0.9 }), yellow = mat(0xFFFF8D, { glow: 1, hi: 0xFFFFFF });
+  for (const s of [1, -1]) {
+    g.fill((x, y, z) => max(hypot(x, z) - 5.8, 7 - y * s, y * s - 9), cap);
+    g.fill((x, y, z) => max(abs(hypot(x, z) - 5.6) - 0.9, 7.4 - y * s, y * s - 8.6), copper);
+    g.fill((x, y, z) => max(hypot(x, z) - 3, 5.8 - y * s, y * s - 7), copper);
+    g.fill((x, y, z) => max(hypot(x, z) - 2.4, 9 - y * s, y * s - 10), copper);
+  }
+  g.fill(ball(0, 0, 0, 3.7), (x, y, z) => { const v = noise(x * 0.7 + f * 3, y * 0.7, z * 0.7, 151) + (3.7 - hypot(x, y, z)) * 0.1; return v > 0.55 ? white : v > 0.36 ? cyan : blue; });
+  // bolts from the heart to the caps, and out into the air
+  const bolt = (from, to, seed, m) => {
+    const pts = [from], n = 5;
+    for (let i = 1; i < n; i++) pts.push([0, 1, 2].map(k => from[k] + (to[k] - from[k]) * i / n + (hash(i, k, f, seed) - 0.5) * 3.4));
+    pts.push(to);
+    g.fill(bend(pts, 0.72, 0.6), m);
+  };
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3 + hash(i, f, 0, 152) * 0.3) * TAU;
+    bolt([cos(a) * 2, 2, sin(a) * 2], [cos(a) * 4.6, 7, sin(a) * 4.6], 160 + i, i ? cyan : yellow);
+    bolt([cos(a + 1) * 2, -2, sin(a + 1) * 2], [cos(a + 1) * 4.6, -7, sin(a + 1) * 4.6], 170 + i, i === 1 ? yellow : cyan);
+  }
+  for (let i = 0; i < 2; i++) {
+    const a = (i / 2 + hash(i, f, 1, 153) * 0.4) * TAU;
+    bolt([cos(a) * 3, 0, sin(a) * 3], [cos(a) * 9.4, (hash(i, f, 2, 153) - 0.5) * 7, sin(a) * 9.4], 180 + i, cyan);
+  }
+});
+
+// ================================================================== Common
+
+// Ember: a coal that will not go out.
+orb('EMBER', 'Ember', { frames: 8, time: 2 }, (g, t) => {
+  const heat = [mat(0xFFF6B0, { glow: 1, hi: 0xFFFFFF }), mat(0xFFC21A, { glow: 0.95 }), mat(0xFF7A08, { glow: 0.9 }), mat(0xE03404, { glow: 0.8 }), mat(0x8B1200, { glow: 0.7 })];
+  const coal = mat(0x3A1A12, { lo: 0x160604, hi: 0x7A3A24, grain: 0.2 });
+  flame(g, t, { y0: -5, y1: 8, r: 6.4, sway: 1.2, rough: 0.75, seed: 2, mats: heat });
+  g.fill(ball(0, -3, 0, 4.9), coal);
+  g.tint(ball(0, -3, 0, 5.6), (x, y, z) => { const v = abs(noise(x * 0.55, y * 0.55, z * 0.55, 211) - 0.5); return v < 0.05 ? heat[frac(t + y * 0.1) < 0.5 ? 0 : 1] : v < 0.1 ? heat[2] : null; });
+  for (let i = 0; i < 6; i++) {
+    const k = frac(t + i / 6), a = i * 2.3 + k;
+    g.dot(cos(a) * (4 + 3 * k), -4 + 11.5 * k, sin(a) * (4 + 3 * k), heat[k < 0.4 ? 1 : 2]);
+  }
+});
+
+// Glacier: a crown of ice that never saw the sun.
+orb('GLACIER', 'Glacier', { n: 20, frames: 8, time: 3 }, (g, t) => {
+  const ice = mat(0x9ADFFF, { lo: 0x3A8CDC, hi: 0xFFFFFF, gloss: 1, glow: 0.12 }), deep = mat(0x4FA9F0, { lo: 0x1C5CB8, hi: 0xC4EAFF, gloss: 1 }), snow = mat(0xF4FBFF, { lo: 0xB4D4F0, hi: 0xFFFFFF });
+  const shine = (x, y, z) => (frac((x * 0.6 + y + z * 0.3) * 0.05 - t) < 0.09 ? 0.55 : 0);
+  for (const [a, b, r, m] of [[[0, -6, -2], [-5.4, 7, -6.4], 2, deep], [[1, -6, -2], [6.4, 5.4, -6], 1.9, deep], [[0, -7, 0], [0.6, 10, 0], 3, ice], [[-1, -6.4, 1], [-7.8, 4, 1.6], 2.2, ice], [[1, -6.4, 1], [7.8, 3, 2.4], 2.1, ice],
+    [[0, -6.4, 2], [-3.6, 1.8, 7.8], 1.9, ice], [[1, -6.4, 2], [4.6, 0, 7.6], 1.8, deep], [[-2, -7, 0], [-9.6, -2.4, -3], 1.6, deep], [[2, -7, 0], [9.6, -3, -2.4], 1.6, ice]]) g.fill(gem(a, b, r, 0.68), m, shine);
+  g.fill((x, y, z) => max(ell(0, -8, 0, 7.6, 3, 7)(x, y, z) + 0.8 * noise(x * 0.6, 0, z * 0.6, 221), -10 - y), snow);
+});
+
+// Tremor: a stone world cracked down to its burning heart.
+orb('TREMOR', 'Tremor', { n: 20, frames: 6, time: 4 }, (g, t) => {
+  const rock = mat(0xB8946A, { lo: 0x5C4033, hi: 0xF0DCB8, grain: 0.22 }), dark = mat(0x7A5A44, { lo: 0x3A261C, hi: 0xB4927A, grain: 0.22 }), heart = [mat(0xFFF0A8, { glow: 1, hi: 0xFFFFFF }), mat(0xFFB23C, { glow: 1 }), mat(0xF07A1C, { glow: 1 })];
+  g.fill(ball(0, 0, 0, 5.6), (x, y, z) => heart[clamp(floor(noise(x * 0.4, y * 0.4 + t * 4, z * 0.4, 231, 4) * 3.4 - 0.2), 0, 2)]);
+  // five plates, each pushed outward by the quake
+  const shake = 0.8;
+  const seeds = [[0.2, 1, 0.3], [-0.9, 0.1, 0.55], [0.95, 0.15, 0.4], [0.1, -0.5, 0.95], [-0.5, -0.8, -0.3], [0.7, -0.75, -0.4], [0, 0.3, -1]].map(unit);
+  seeds.forEach((s, i) => {
+    const d = 0.9 + shake * (i % 2 ? 0.5 : 0.2);
+    g.fill((x, y, z) => {
+      const X = x - s[0] * d, Y = y - s[1] * d, Z = z - s[2] * d, own = X * s[0] + Y * s[1] + Z * s[2];
+      let edge = -9;
+      seeds.forEach((o, j) => { if (j !== i) edge = max(edge, X * o[0] + Y * o[1] + Z * o[2] - own); });
+      const flat = max(hypot(X, Y, Z) - 8.4, own - 7.5, 4.9 - hypot(X, Y, Z));
+      return max(flat, edge + 0.35 + 0.5 * noise(x * 0.7, y * 0.7, z * 0.7, 232));
+    }, (x, y, z) => (noise(x * 0.4, y * 0.4, z * 0.4, 233) > 0.56 ? dark : rock));
+  });
+});
+
+// Zephyr: a whirlwind you could hold in one hand.
+orb('ZEPHYR', 'Zephyr', { n: 20, frames: 8, time: 2 }, (g, t) => {
+  const white = mat(0xFFFFFF, { glow: 0.4, lo: 0xBCE8DC }), mint = mat(0xBFF5E4, { lo: 0x74CDB4, hi: 0xFFFFFF, glow: 0.3 }), teal = mat(0x7FDCC2, { lo: 0x3C9C86, hi: 0xE0FFF6, glow: 0.2 });
+  [[8.2, 8.6, 1.5], [5, 6.9, 1.45], [2, 5.4, 1.35], [-0.8, 4.1, 1.25], [-3.4, 3, 1.15], [-5.8, 2.1, 1.05], [-8, 1.2, 0.95]].forEach(([y, R, r], i) => {
+    const cx = 1.1 * sin(i * 1.1), cz = 1.1 * cos(i * 1.1);
+    g.fill((X, Y, Z) => { const a = atan2(Z - cz, X - cx); return hypot(hypot(X - cx, Z - cz) - R + 0.4, (Y - y - 0.6 * sin(a + i)) * 1.15) - r; }, (X, Y, Z) => {
+      const s = frac(atan2(Z - cz, X - cx) / TAU * 2 + hypot(X, Z) * 0.09 + i * 0.3 + t);
+      return s < 0.34 ? white : s < 0.68 ? mint : teal;
+    });
+  });
+  // leaves it picked up
+  const leaf = mat(0x7CC24A, { lo: 0x3C7A24 });
+  for (let i = 0; i < 4; i++) {
+    const a = TAU * (t + i / 4), y = [6.5, 1.5, -2.5, 4.5][i], R = [9.4, 7.4, 5.4, 8.4][i];
+    g.dot(cos(a) * R, y, sin(a) * R, leaf).dot(cos(a + 0.12) * R, y, sin(a + 0.12) * R, leaf);
+  }
+});
+
+// Bramble: a rose nobody should pick.
+orb('BRAMBLE', 'Bramble', { n: 20, frames: 1 }, g => {
+  const vine = mat(0x4E9A3E, { lo: 0x1E4A1A, hi: 0xB0E08C }), thorn = mat(0xD8C090, { lo: 0x8A6A40, hi: 0xFFFFFF }), rose = mat(0xE8364E, { lo: 0x7A0E24, hi: 0xFF9CA4 }), leaf = mat(0x6CC04C, { lo: 0x2C6A24, hi: 0xD4F8A8 });
+  const rings = [[0.15, 1, 0.25], [1, 0.2, 0.55], [-0.75, 0.35, 0.8], [0.55, -0.45, 0.95]];
+  rings.forEach((n, i) => {
+    g.fill((x, y, z) => ring([0, 0, 0], n, 8 + 0.4 * sin(atan2(y, x) * 5 + i), 1.12)(x, y, z), vine, (x, y, z) => (frac((x + y + z) * 0.3) < 0.3 ? -0.18 : 0));
+    for (let k = 0; k < 7; k++) {
+      const p = onRing(n, 8, k / 7 * TAU + i), q = p.map(v => v * 1.3);
+      g.fill(rod(p, [q[0], q[1] + 0.6, q[2]], 0.95, 0.2), thorn);
+    }
+  });
+  for (const [x, y, z] of [[-6.4, 4, 4], [6, 5, 2.6], [5, -5.6, 4.4], [-5.4, -5, 3]]) g.fill(ell(x, y, z, 2.1, 1.1, 1.7), leaf, X => (abs(X - x) < 0.6 ? 0.3 : 0));
+  // the rose in the middle: petals wound around each other
+  g.fill(ball(0, 0, 0.6, 4.9), rose, (x, y, z) => { const r = hypot(x, y), a = atan2(y, x); return sin(a * 2.0 + r * 2.4) > 0.35 ? 0.3 : sin(a * 2.0 + r * 2.4) < -0.5 ? -0.42 : 0; });
+});
+
+// Torrent: a wave at the moment it breaks.
+orb('TORRENT', 'Torrent', { n: 20, frames: 8, time: 2 }, (g, t) => {
+  const deep = mat(0x155CB0, { lo: 0x0D2B5E, hi: 0x6FC0F4 }), blue = mat(0x2A9AF0, { lo: 0x125AA8, hi: 0xB8E8FF, gloss: 0.8 }), light = mat(0x86D2FA, { lo: 0x3C94D8, hi: 0xFFFFFF }), foam = mat(0xFFFFFF, { lo: 0xBCE0F4, glow: 0.35 });
+  const spine = curve([[-7.4, -9, 0], [-7.8, -3, 0], [-6, 3.4, 0], [-1.4, 7, 0], [3.6, 6.4, 0], [6.4, 3, 0], [5.4, 0, 0]], 7), n = spine.length - 1;
+  // how far along the wave a place is, and how far from its middle line
+  const near = (x, y) => { let best = 99, at = 0; for (let i = 0; i < n; i++) { const a = spine[i], b = spine[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], k = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy), 0, 1), d = hypot(x - a[0] - dx * k, y - a[1] - dy * k); if (d < best) { best = d; at = (i + k) / n; } } return [best, at]; };
+  const cache = new Map(), look = (x, y) => { const k = x * 64 + y; let v = cache.get(k); if (!v) cache.set(k, v = near(x, y)); return v; };
+  const half = 6.6;
+  g.fill((x, y, z) => { const [d, k] = look(x, y); return max(d - (3.6 - 2.6 * k), abs(z) - half + 1.2 * k + 0.6 * sin(k * 9 + (z > 0 ? 1 : 2))); }, (x, y, z) => {
+    const [d, k] = look(x, y), w = 3.6 - 2.6 * k;
+    if (k > 0.86 || (k > 0.3 && d > w - 0.9 && noise(x * 0.8 - t * 0, z * 0.8, k * 9 - t * 0, 241) > 0.62)) return foam;
+    const s = frac(k * 3.4 - t + 0.1 * sin(z));
+    return s < 0.2 ? light : s < 0.62 ? blue : deep;
+  });
+  // the sea it rises from
+  g.fill((x, y, z) => max(abs(x) - 9.4, abs(z) - 7.4, -10 - y, y + 6.4 - 0.9 * sin(x * 0.7 - TAU * t) * (x > -5 ? 1 : 0.3)), (x, y, z) => (y > -7 + 0.9 * sin(x * 0.7 - TAU * t) - 0.6 ? (noise(x * 0.7, z * 0.7, 3, 242) > 0.6 ? foam : light) : y > -8.6 ? blue : deep));
+  for (let i = 0; i < 9; i++) {
+    const k = frac(t + i / 9), z = (hash(i, 1, 0, 243) - 0.5) * 11;
+    g.dot(5.4 + 2.6 * k * (i % 2 ? 1 : -0.6), 1.4 + 3.4 * k - 8 * k * k, z, foam);
+  }
+});
+
+Object.assign(root.MythicOrbs, { wave, frac, gem, onRing, flame });
+
+})(window);
+</script>
+
+<script id="props">
+/*
+ * The things that abilities are made of besides light (2.10.0): teeth, a coffin, wolves, a volcano... Every one of them is painted out
+ * of cubes like the orbs. x goes to the right, y up and z toward where it looks or flies; all measured from the middle of its grid.
+ * The plugin says how big it is and where it goes (ability/Moves.java). A new thing also needs its name in fx/Thing.java.
+ */
+'use strict';
+(function (root) {
+
+const { TAU, clamp, smooth, hsv, mat, hash, noise, unit, ball, ell, box, rod, bend, curve, ring, disc, any, all, less, both, move, turnX, turnY, turnZ, prop,
+  wave, frac, gem, onRing, flame } = root.MythicOrbs;
+const { sin, cos, abs, hypot, atan2, floor, max, min, PI } = Math;
+
+/** Rough stone: single cubes are lighter or darker. */
+const rough = (k, seed, f = 0.5) => (x, y, z) => (noise(x * f, y * f, z * f, seed) - 0.5) * k + (hash(floor(x), floor(y), floor(z), seed + 1) - 0.5) * k * 0.5;
+/** Cracks in something: 0 right in one, more the further away. */
+const crack = (x, y, z, seed, f = 0.3) => min(abs(noise(x * f + 9, y * f + 3, z * f + 5, seed) - 0.5), abs(noise(x * f + 31, y * f + 17, z * f + 2, seed + 1) - 0.5));
+
+const gold = mat(0xF2B632, { lo: 0x8A4B08, hi: 0xFFF3B0, gloss: 1 }), darkgold = mat(0xC07F17, { lo: 0x6B3A05, hi: 0xFFD978 }), iron = mat(0x5A6070, { lo: 0x23252E, hi: 0xB9C2D6, gloss: 1 }),
+  darkiron = mat(0x33363F, { lo: 0x121318, hi: 0x7D8496, gloss: 1 }), white = mat(0xFFFFFF, { glow: 1 }), black = mat(0x0C0A10, { lo: 0x050407, hi: 0x2A2436 }), bone = mat(0xE9E2CF, { lo: 0x9B8E74, hi: 0xFFFFFF }),
+  wood = mat(0x7A4B28, { lo: 0x3A1F0E, hi: 0xB98253, grain: 0.18 }), darkwood = mat(0x4A2A18, { lo: 0x1F0F08, hi: 0x80553A, grain: 0.18 }), red = mat(0xC21F33, { lo: 0x5C0710, hi: 0xFF7A85 });
+
+// ================================================================== Void
+
+// a fang as black as nothing, with violet light in its roots; it bends toward +z, where its victim is
+prop('TOOTH', {}, g => {
+  g.fill(bend(curve([[0, -8, -2.6], [0, -3, -2.2], [0, 2.5, -0.4], [0, 7.6, 3.4]]), 3.1, 0.35), mat(0x1A1026, { lo: 0x08040E, hi: 0x6B4A9A, gloss: 1 }));
+  g.tint((x, y) => y + 3.2 - 1.6 * abs(sin(x * 1.3)), mat(0x7A2CFF, { glow: 1, hi: 0xE0C4FF }));
+  g.tint((x, y, z) => max(crack(x, y, z, 11) - 0.05, y - 4), mat(0xB37BFF, { glow: 1 }));
+});
+
+/** Craters on a ball of radius R: for a place on it, how deep in one it is (above 0: in it, 0 to -1: on the rim around it). */
+const craters = (R, many, seed) => {
+  const all = [];
+  for (let i = 0; i < many; i++) {
+    const y = 1 - 2 * hash(i, 1, 0, seed), a = TAU * hash(i, 2, 0, seed), q = Math.sqrt(1 - y * y);
+    all.push([cos(a) * q, y, sin(a) * q, R * (0.09 + 0.2 * Math.pow(hash(i, 3, 0, seed), 2))]);
+  }
+  return (x, y, z) => {
+    const l = hypot(x, y, z) || 1;
+    let best = -9;
+    for (const [cx, cy, cz, r] of all) best = max(best, r - hypot(x / l - cx, y / l - cy, z / l - cz) * R);
+    return best;
+  };
+};
+
+// the moon that swallows the sky: black, with craters, and violet light in its cracks that breathes
+prop('BLACK_MOON', { n: 40, frames: 6, time: 3 }, (g, t) => {
+  const dark = mat(0x15101D, { lo: 0x07040B, hi: 0x4B3A63 }), pit = mat(0x0A0610, { lo: 0x030106, hi: 0x211730 }), rim = mat(0x352748, { lo: 0x120B1C, hi: 0x7D64A6 }), glow = mat(0x7E2BFF, { glow: 1, hi: 0xE9D2FF }), hot = mat(0xE9D0FF, { glow: 1 });
+  const hole = craters(18.6, 26, 22);
+  g.fill((x, y, z) => hypot(x, y, z) - 18.8 + 0.9 * clamp(hole(x, y, z), 0, 1), (x, y, z) => {
+    const c = min(crack(x, y, z, 21, 0.1), crack(x, y, z, 27, 0.2) + 0.045), wide = 0.052 + 0.024 * wave(t, noise(x * 0.09, y * 0.09, z * 0.09, 28)), h = hole(x, y, z);
+    return c < wide * 0.36 ? hot : c < wide ? glow : h > 0.4 ? pit : h > -1.2 ? rim : dark;
+  }, rough(0.42, 26, 0.45));
+});
+
+// a piece of the ground that was torn out of it: grass on top, stone below, and the void shines out of its cracks
+prop('CHUNK', { n: 26 }, g => {
+  const grass = mat(0x3A5A28, { lo: 0x192C12, hi: 0x52783C }), dirt = mat(0x7A5637, { lo: 0x372413, hi: 0xB48A62 }), stone = mat(0x77747E, { lo: 0x302E38, hi: 0xBCB9C8 }), glow = mat(0x9A4DFF, { glow: 1, hi: 0xF0DDFF }), root = mat(0x4A3320, { lo: 0x22160C, hi: 0x7E5E40 });
+  for (let i = 0; i < 6; i++) { const a = i * 1.05 + hash(i, 1, 0, 300), r = 3 + 3 * hash(i, 2, 0, 300); g.fill(bend(curve([[cos(a) * r, -3, sin(a) * r], [cos(a) * r * 1.3, -7, sin(a) * r * 1.2], [cos(a + 0.5) * r, -12.4, sin(a + 0.5) * r]]), 0.75, 0.35), root); }
+  g.fill((x, y, z) => {
+    const a = atan2(z, x), k = clamp((5 - y) / 15.5, 0, 1), wide = (9 + 3 * noise(cos(a) * 2 + 4, sin(a) * 2 + 4, 1, 301)) * Math.pow(1 - k, 0.62) + 1.6 * (noise(x * 0.45, y * 0.45, z * 0.45, 303) - 0.5);
+    return max(y - 5 - 0.9 * noise(x * 0.4 + 5, z * 0.4 + 5, 2, 302), hypot(x, z) - wide, -y - 10.6);
+  }, (x, y, z) => (crack(x, y, z, 305, 0.24) < (y < 1 ? 0.03 : 0.022) ? glow : y > 3.6 - 1.2 * noise(x * 0.5, z * 0.5, 4, 307) ? grass : y > -1.8 + 3 * noise(x * 0.4, z * 0.4, 3, 304) ? dirt : stone), rough(0.55, 306));
+});
+
+// a splinter of the night: black glass with stars in it, and light along its edges; it flies toward +z
+prop('VOID_SHARD', { n: 20 }, g => {
+  const glass = mat(0x120A1E, { lo: 0x05020A, hi: 0x5A3E8C, gloss: 1 }), edge = mat(0x9B55FF, { glow: 1, hi: 0xF0DDFF }), star = mat(0xFFFFFF, { glow: 1 }), gas = mat(0x3A1B6B, { glow: 0.5, hi: 0x8A5BE0 });
+  const flat = (x, y, z) => gem([0.8, 0, -9.4], [-0.6, 0, 9.7], 3.6, 0.38)(x, y * 2.7, z);
+  g.fill(flat, (x, y, z) => (abs(y) < 0.6 && flat(x * 1.32, y, z * 1.06) > 0 ? edge : hash(floor(x), floor(y), floor(z), 311) > 0.955 ? star : noise(x * 0.4, y * 0.4, z * 0.3, 312) > 0.6 ? gas : glass));
+});
+
+// a hand that reaches up out of nothing: it closes toward +z
+prop('VOID_HAND', { n: 32 }, g => {
+  const skin = mat(0x1A1026, { lo: 0x07030D, hi: 0x6B4A9A, gloss: 0.6 }), glow = mat(0x8F3FFF, { glow: 1, hi: 0xEBD6FF }), claw = mat(0xD9BCFF, { glow: 1 });
+  const arm = bend(curve([[1.5, -16, -2], [0.6, -10, -1], [0, -3.4, 0]]), 3.1, 2.3), palm = ell(0, 0.4, 0.2, 4.9, 4.9, 2.7), parts = [arm, palm], tips = [];
+  for (let i = 0; i < 4; i++) {
+    const u = i - 1.5, long = [1, 1.16, 1.1, 0.88][i], p = curve([[u * 2.5, 3.4, 0], [u * 3.2, 3.4 + 4.6 * long, 0.2], [u * 3.7, 3.4 + 8.4 * long, 2.6], [u * 3.6, 3.4 + 9.8 * long, 6.8]]);
+    parts.push(bend(p, 1.55, 0.7));
+    tips.push(rod(p[p.length - 4], [u * 3.3, 3.4 + 9.4 * long, 9.4], 0.95, 0.3));
+  }
+  const thumb = curve([[-4, -1, 0.4], [-7.6, 1.4, 1.4], [-9.4, 5, 3.4], [-8.4, 7.4, 6.6]]);
+  parts.push(bend(thumb, 1.7, 0.8));
+  tips.push(rod(thumb[thumb.length - 4], [-7, 7.8, 9], 1, 0.3));
+  g.fill(any(...parts), skin, rough(0.35, 321));
+  g.tint((x, y, z) => crack(x, y, z, 322, 0.2) - 0.03 - 0.03 * clamp((-y - 4) / 12, 0, 1), glow);
+  g.fill(any(...tips), claw);
+});
+
+// an eye that opens in the dark and looks toward +z
+prop('VOID_EYE', { n: 22, frames: 6, time: 3 }, (g, t) => {
+  const ballm = mat(0x1C1030, { lo: 0x08030F, hi: 0x5E4490, gloss: 1 }), iris = mat(0x8A35FF, { glow: 1, hi: 0xE6CCFF }), bright = mat(0xE3C6FF, { glow: 1 }), slit = mat(0x030106), lid = mat(0x120A1C, { lo: 0x050209, hi: 0x4A3568 }), vein = mat(0x6A24C8, { glow: 0.8 });
+  g.fill(ball(0, 0, 0, 7.4), (x, y, z) => {
+    const r = hypot(x, y);
+    if (z > 3) {
+      if (abs(x) < (1.3 + 0.8 * wave(t)) * Math.sqrt(max(0, 1 - y * y / 21)) && abs(y) < 4.6) return slit;
+      if (r < 5) return r > 3.7 || y > 2 && r > 2.4 ? bright : iris;
+    }
+    return crack(x, y, z, 332, 0.3) < 0.04 ? vein : ballm;
+  });
+  // two lids with thorns
+  for (const s of [1, -1]) {
+    g.fill(less(all(ball(0, 0, 0, 8.8), (x, y, z) => 4.3 - 0.05 * x * x - s * y + 0.05 * max(z, 0)), ball(0, 0, 0, 7.4)), lid, rough(0.4, 333));
+    for (let i = -2; i <= 2; i++) g.fill(rod([i * 2.7, s * (6.6 - abs(i) * 0.7), 2.6], [i * 3.7, s * (10.3 - abs(i) * 0.9), 3.8], 0.9, 0.25), i % 2 ? lid : vein);
+  }
+});
+
+// ================================================================== Starfall
+
+// the burning star at the end of a chain
+prop('MORNINGSTAR', { n: 20, frames: 6 }, (g, t) => {
+  const hot = mat(0xFFF6C8, { glow: 1 }), violet = mat(0xA45CFF, { glow: 1, hi: 0xF0DDFF });
+  for (let i = 0; i < 16; i++) {
+    const y = 1 - (i + 0.5) / 8, r = Math.sqrt(1 - y * y), a = i * 2.39996, d = [cos(a) * r, y, sin(a) * r];
+    g.fill(gem(d.map(v => v * 3.5), d.map(v => v * 9.6), 1.9, 0.1), mat(0xFF9A1F, { lo: 0xA84406, hi: 0xFFE08A }));
+  }
+  g.fill(ball(0, 0, 0, 5.4), (x, y, z) => { const c = crack(x + 4 * t, y, z, 31, 0.28); return c < 0.035 ? violet : noise(x * 0.4, y * 0.4 - t * 4, z * 0.4, 33, 4) > 0.6 ? hot : gold; });
+});
+
+// one link of a golden chain, along z
+prop('LINK', { n: 12 }, g => {
+  const p = [];
+  for (let i = 0; i <= 20; i++) { const a = i / 20 * TAU; p.push([cos(a) * 2.7, 0, sin(a) * 2.3 + (sin(a) > 0 ? 2 : -2)]); }
+  g.fill(bend(p, 1.05), gold);
+});
+
+// a little star with five points
+prop('STAR', { frames: 4 }, (g, t) => {
+  const reach = (x, y) => { const a = abs(frac(atan2(x, y) / TAU * 5 + 0.5) - 0.5) * TAU / 5, R = 7.6, r = 3.3, s = sin(PI / 5), c = cos(PI / 5); return R * r * s / (cos(a) * r * s - sin(a) * (r * c - R)); };
+  g.fill((x, y, z) => max((hypot(x, y) / reach(x, y) - 1) * 4, abs(z) - 0.8 - 2 * (1 - hypot(x, y) / reach(x, y))), (x, y) => (hypot(x, y) < 2.2 + wave(t) ? white : mat(0xFFD84A, { glow: 0.8, hi: 0xFFFFFF })));
+});
+
+// ================================================================== Cipher
+
+// a disk to save things on
+prop('DISK', {}, g => {
+  g.fill(all(box(-7, -7, -1, 7, 7, 1), (x, y) => x + y - 12.6), mat(0x20303A, { lo: 0x0C1418, hi: 0x4F7180 }));
+  g.fill(box(-3.6, 1.6, -1.4, 3.6, 7, 1.4), mat(0xB9C6CC, { hi: 0xFFFFFF, gloss: 1 }));
+  g.fill(box(1, 2.6, -1.6, 2.6, 6.2, 1.6), black);
+  g.fill(box(-5, -7, -1.4, 5, -0.6, 1.4), mat(0xF2F2F2));
+  g.fill(any(box(-4, -2.6, -1.6, 4, -1.8, 1.6), box(-4, -4.4, -1.6, 2, -3.6, 1.6)), mat(0x3DFFD8, { glow: 1 }));
+});
+
+// one half of a pair of scissors: the blade points toward +z, the handle back and down. Turned upside down it is the other half
+prop('SCISSOR', { n: 24 }, g => {
+  g.fill((x, y, z) => max(abs(x) - 0.8, z - 11.4, -1 - z, y - 1.2, -y - 1.5 * (1 - z / 12)), mat(0xDCE8EC, { lo: 0x6E8790, hi: 0xFFFFFF, gloss: 1 }));
+  const teal = mat(0x1FBFA6, { lo: 0x0A5A50, hi: 0x9BFFEE });
+  g.fill(rod([0, 0, 1], [0, -3.4, -4.6], 1.2), teal);
+  g.fill(ring([0, -5.4, -7.6], [1, 0, 0], 2.9, 1.05), teal);
+  g.fill(ball(0, 0, 0, 1.5), gold);
+});
+
+// ================================================================== Seraph
+
+// a feather made of light, as sharp as a lance; it flies toward +z
+prop('LANCE', { n: 24 }, g => {
+  const hot = mat(0xFFFDF0, { glow: 1 }), glow = mat(0xFFD75A, { glow: 1, hi: 0xFFFFFF });
+  g.fill(gem([0, 0, -11.5], [0, 0, 11.8], 1.25, 0.6), hot);
+  g.fill((x, y, z) => max(abs(y) - 0.6, abs(x) - 3.6 * smooth(-12, -4, z) * smooth(5.5, -3, z) * (frac(z * 0.34 + abs(x) * 0.3) > 0.24 ? 1 : 0.5), z - 5, -z - 11.4), glow);
+});
+
+// ================================================================== Nightfall
+
+// a crescent moon with an edge like a blade; it lies flat and flies toward +z
+prop('SICKLE_MOON', { n: 22 }, g => {
+  const moon = (x, y, z) => max(hypot(x, z) - 10.6, 9 - hypot(x, z + 4.4), abs(y) - 0.5 - 1.5 * clamp((10.6 - hypot(x, z)) / 3, 0, 1));
+  g.fill(moon, mat(0xB3122B, { lo: 0x4A0410, hi: 0xFF7C88, gloss: 1 }), rough(0.4, 41));
+  g.tint((x, y, z) => 9.6 - hypot(x, z), mat(0xFF5A6E, { glow: 1, hi: 0xFFE0E4 }));
+});
+
+// a nail for shadows, its point down
+prop('NAIL', { n: 24 }, g => {
+  g.fill(any(rod([0, 9.5, 0], [0, -11.8, 0], 1.9, 0.3), disc([0, 9.8, 0], [0, 1, 0], 0, 5, 1.3)), darkiron);
+  g.fill(ball(0, 11, 0, 2.6), darkiron);
+  g.tint((x, y, z) => max(abs(frac(y * 0.16 + atan2(z, x) / TAU) - 0.5) - 0.11, y - 7), mat(0xFF2A46, { glow: 1, hi: 0xFFB3BD }));
+});
+
+// ================================================================== Wraith
+
+// a ghost: an empty hood with two eyes, and a cloak whose end flutters
+prop('GHOST', { n: 22, frames: 6, time: 3 }, (g, t) => {
+  const cloth = mat(0x6E6E8C, { lo: 0x1C1C2A, hi: 0xC9C9E6 }), dark = mat(0x3A3A50, { lo: 0x101018, hi: 0x6E6E8C }), eye = mat(0xE8F4FF, { glow: 1 });
+  const wide = y => y > 3 ? 4.6 * Math.sqrt(max(0, 1 - ((y - 5.2) / 5.4) ** 2)) + 0.4 : 3.6 + 2.6 * smooth(4, -8, y);
+  const end = (x, z) => -7.4 + 2.6 * sin(atan2(z, x) * 5 + TAU * t) * 0.8 + 1.4 * sin(atan2(z, x) * 3 - TAU * t);
+  g.fill((x, y, z) => max(hypot(x, z * 1.15 + 0.5 * sin(y * 0.4 + TAU * t)) - wide(y), end(x, z) - y, y - 10.6), (x, y, z) => (sin(atan2(z, x) * 7 + y * 0.2) > 0.35 ? dark : cloth));
+  g.cut(ell(0, 5.4, 4.6, 2.9, 3.6, 3.4));
+  g.fill(all(ell(0, 5.4, 2.4, 3, 3.7, 2.6), (x, y, z) => z - 2.6), black);
+  g.fill(any(ball(-1.4, 5.8, 2.6, 0.95), ball(1.4, 5.8, 2.6, 0.95)), eye);
+  // its arms reach out in front of it
+  g.fill(both(bend(curve([[4, 2, 0], [5.6, 0.6, 3], [4.6, 1.2 + 0.6 * sin(TAU * t), 7]]), 1.7, 0.7)), cloth);
+});
+
+// a lantern with cold fire in it
+prop('LANTERN', { frames: 4 }, (g, t) => {
+  g.fill(any(box(-3.4, -7, -3.4, 3.4, -5.6, 3.4), box(-3.4, 2.4, -3.4, 3.4, 3.6, 3.4), (x, y, z) => max(max(abs(x), abs(z)) - 3.4 + max(0, y - 3.6) * 0.9, 3.6 - y, y - 6)), darkiron);
+  for (const [x, z] of [[-3, -3], [3, -3], [-3, 3], [3, 3]]) g.fill(rod([x * 1.1, -6, z * 1.1], [x * 1.1, 3, z * 1.1], 0.8), iron);
+  g.fill(ring([0, 6.6, 0], [0, 0, 1], 1.5, 0.45), iron);
+  flame(g, t, { y0: -5.6, y1: 2.4, r: 2.1, sway: 0.3, seed: 5, mats: [mat(0xFFFFFF, { glow: 1 }), mat(0xB9F4FF, { glow: 1 }), mat(0x6FC9E8, { glow: 1 })] });
+});
+
+// a dagger, its point toward +z
+prop('DAGGER', { n: 18 }, g => {
+  g.fill((x, y, z) => max(abs(y) - 0.7, z - 8.9, 0.4 - z, abs(x) - 1.7 * min(1, (9 - z) / 3.4)), mat(0xC9D2E2, { lo: 0x5C6478, hi: 0xFFFFFF, gloss: 1 }));
+  g.tint((x, y, z) => max(abs(x) - 0.55, 1 - z, z - 7), mat(0x8E7BFF, { glow: 1 }));
+  g.fill(rod([-3.6, 0, 0], [3.6, 0, 0], 0.95), darkiron);
+  g.fill(rod([0, 0, -0.8], [0, 0, -6], 1.05), mat(0x2B2B3A, { lo: 0x101018, hi: 0x5B5B78 }), (x, y, z) => (frac(z * 0.5) > 0.5 ? 0.2 : -0.1));
+  g.fill(ball(0, 0, -7, 1.6), darkiron);
+});
+
+// ================================================================== Eclipse
+
+// a spear with a piece of the sun at its point; it flies toward +z
+// the sun: it boils, with dark spots in the light and little flames all over
+prop('SUN', { n: 40, frames: 6, time: 3 }, (g, t) => {
+  const mats = [mat(0x8E2203, { glow: 1 }), mat(0xD84A08, { glow: 1 }), mat(0xFF7A12, { glow: 1 }), mat(0xFFA927, { glow: 1 }), mat(0xFFD65A, { glow: 1 }), mat(0xFFF8DC, { glow: 1 })];
+  g.fill((x, y, z) => hypot(x, y, z) - 16.4 - 2.9 * Math.pow(noise(x * 0.3 + 5, y * 0.3 - t * 4, z * 0.3 + 5, 61, 4), 1.5), (x, y, z) => {
+    const big = noise(x * 0.17 + 3, y * 0.17 + 3, z * 0.17, 62), fine = noise(x * 0.52 + 3, y * 0.52 - t * 4, z * 0.52, 63, 4), r = hypot(x, y, z);
+    return mats[clamp(floor((0.55 * big + 0.62 * fine) * 7.2 - 1.2 - (r > 17.6 ? 1.2 : 0)), 0, 5)];
+  });
+});
+
+// the moon that goes in front of it, black against the light, with craters
+prop('MOON', { n: 40 }, g => {
+  const dark = mat(0x211B17, { lo: 0x0B0806, hi: 0x5B4C3F }), pit = mat(0x120E0C, { lo: 0x060403, hi: 0x2E2722 }), rim = mat(0x463A31, { lo: 0x1A1410, hi: 0x8A7561 }), hole = craters(18.6, 34, 72);
+  g.fill((x, y, z) => hypot(x, y, z) - 18.8 + 1.1 * clamp(hole(x, y, z), 0, 1), (x, y, z) => { const h = hole(x, y, z); return h > 0.4 ? pit : h > -1.2 ? rim : noise(x * 0.16, y * 0.16, z * 0.16, 71) > 0.6 ? pit : dark; }, rough(0.4, 72));
+});
+
+// an arch of fire that leaps out of the ground and falls back into it, like the ones on the sun; it stands on the bottom of its grid
+prop('SOLAR_ARCH', { n: 32, frames: 6, time: 2 }, (g, t) => {
+  const hot = mat(0xFFF8DC, { glow: 1 }), light = mat(0xFFD04A, { glow: 1 }), glow = mat(0xFFA02A, { glow: 1 }), fire = mat(0xFF6A0C, { glow: 1 }), ember = mat(0xB83206, { glow: 1 });
+  const deep = (x, y, z) => {
+    const up = y + 16, a = atan2(up, x), r = hypot(x, up * 0.86), n = noise(cos(a) * 5 + 9, a * 5 - t * 4, z * 0.4 + 3, 341, 4), lick = max(0, r - 10.6) * 0.42;
+    return up < 0 ? 9 : hypot((r - 10.6) * (r > 10.6 ? 0.55 : 1.05), z) - 1 - 2.9 * n + lick * (1 - n);
+  };
+  g.fill(deep, (x, y, z) => { const d = deep(x, y, z), n = noise(x * 0.5, y * 0.5 - t * 4, z * 0.5, 342, 4); return d < -1.2 ? hot : d < -0.75 ? light : n > 0.56 ? glow : n > 0.3 ? fire : ember; });
+});
+
+// ================================================================== Pandora
+
+// a die: seven on every two sides that face away from each other
+prop('DIE', {}, g => {
+  const q = 6.9, body = (x, y, z) => { const a = max(abs(x) - q + 1.4, 0), b = max(abs(y) - q + 1.4, 0), c = max(abs(z) - q + 1.4, 0); return hypot(a, b, c) - 1.4; };
+  g.fill(body, (x, y, z) => mat(hsv(frac(0.82 + 0.018 * (x + y + z)), 0.72, 0.95), { gloss: 1 }));
+  const at = { 1: [[0, 0]], 2: [[-3, -3], [3, 3]], 3: [[-3, -3], [0, 0], [3, 3]], 4: [[-3, -3], [3, -3], [-3, 3], [3, 3]], 5: [[-3, -3], [3, -3], [-3, 3], [3, 3], [0, 0]], 6: [[-3, -3.6], [3, -3.6], [-3, 0], [3, 0], [-3, 3.6], [3, 3.6]] };
+  for (const [n, put] of [[1, (a, b) => [a, b, q]], [6, (a, b) => [a, b, -q]], [2, (a, b) => [q, a, b]], [5, (a, b) => [-q, a, b]], [3, (a, b) => [a, q, b]], [4, (a, b) => [a, -q, b]]]) {
+    for (const [a, b] of at[n]) g.tint(ball(...put(a, b), n === 1 ? 2 : 1.5), white);
+  }
+});
+
+// a box that plays a song, with a crank at its side
+prop('JACKBOX', { n: 18 }, g => {
+  const a = mat(0xD63384, { lo: 0x6B0F3D, hi: 0xFF9CCB }), b = mat(0x6A35C9, { lo: 0x2C1160, hi: 0xB794FF }), yellow = mat(0xFFD23F, { lo: 0xA66A00, hi: 0xFFF7C4 });
+  g.fill(less(box(-7, -8.5, -7, 7, 6, 7), box(-5.6, -6, -5.6, 5.6, 7, 5.6)), (x, y, z) => ((floor((x + 20) / 3.5) + floor((y + 20) / 3.5) + floor((z + 20) / 3.5)) % 2 ? a : b));
+  for (const y of [-8, 5.6]) g.fill(less(box(-7.6, y - 0.6, -7.6, 7.6, y + 0.6, 7.6), box(-5.6, y - 2, -5.6, 5.6, y + 2, 5.6)), yellow);
+  g.fill(disc([0, -1, 7.2], [0, 0, 1], 0, 3.4, 0.6), yellow);
+  g.art(-2, 1, [' xxx ', 'x   x', '   x ', '  x  ', '     ', '  x  '], { x: b }, 7.5);
+  g.fill(bend([[7.4, -1, 0], [8.6, -1, 0], [8.6, 2.6, 0]], 0.7), gold);
+});
+
+// the clown that jumps out of it
+prop('JESTER', { n: 22 }, g => {
+  const pink = mat(0xE83E8C, { lo: 0x7A0F45, hi: 0xFFB0D6 }), teal = mat(0x20C9B0, { lo: 0x0A5D52, hi: 0xB6FFF2 }), face = mat(0xF7F0E8, { lo: 0xA89AA0, hi: 0xFFFFFF });
+  g.fill(ell(0, 0, 0, 5.4, 5.8, 5), face);
+  g.fill(any(ball(-2.1, 1.4, 4.4, 1.5), ball(2.1, 1.4, 4.4, 1.5)), black);
+  g.fill(any(ball(-2.1, 1.4, 5.3, 0.75), ball(2.1, 1.4, 5.3, 0.75)), mat(0xFFE34A, { glow: 1 }));
+  g.fill(ball(0, -0.4, 5.6, 1.35), mat(0xE8203A, { hi: 0xFFB0B8, gloss: 1 }));
+  g.tint((x, y, z) => max(abs(hypot(x, y - 1.5) - 4.6) - 0.6, y + 1.4, -z), red);
+  g.tint((x, y, z) => max(abs(hypot(x, y - 1.5) - 4.6) - 0.6, y + 1.4, -z, abs(frac(x * 0.5) - 0.5) - 0.16), white);
+  g.fill(all(ell(0, 0.6, -0.4, 6.2, 6.6, 5.8), (x, y) => 2.9 - y), (x) => (x < 0 ? pink : teal));
+  g.fill(bend(curve([[-3, 6, 0], [-7, 8.6, 0], [-9.6, 4.6, 0]]), 2.3, 0.8), pink);
+  g.fill(bend(curve([[3, 6, 0], [7, 8.6, 0], [9.6, 4.6, 0]]), 2.3, 0.8), teal);
+  g.fill(any(ball(-9.6, 3.6, 0, 1.4), ball(9.6, 3.6, 0, 1.4)), gold);
+  for (let i = 0; i < 8; i++) { const a = i / 8 * TAU; g.fill(gem([0, -5, 0], [cos(a) * 7.4, -7.6, sin(a) * 7.4], 1.7, 0.4), i % 2 ? pink : teal); }
+});
+
+// a spring that stands upright
+prop('SPRING', {}, g => {
+  const p = [];
+  for (let i = 0; i <= 60; i++) { const a = i / 60 * TAU * 4; p.push([cos(a) * 3.6, -7.6 + i / 60 * 15.2, sin(a) * 3.6]); }
+  g.fill(bend(p, 0.9), mat(0xCDD6E4, { lo: 0x5F6B80, hi: 0xFFFFFF, gloss: 1 }));
+});
+
+// Pandora's box, open: the light of everything bad comes out of it
+prop('CASKET', { n: 24, frames: 5, time: 3 }, (g, t) => {
+  g.fill(less(box(-10.5, -11, -7.5, 10.5, 2, 7.5), box(-9, -3, -6, 9, 3, 6)), darkwood);
+  for (const x of [-9, 0, 9]) g.fill(less(box(x - 1.3, -11.4, -8, x + 1.3, 2.4, 8), box(-9, -3, -6, 9, 3, 6)), gold);
+  g.fill(less(box(-11, 0.8, -8, 11, 2.5, 8), box(-9, -3, -6, 9, 3, 6)), gold);
+  g.fill(any(ball(0, -2.5, 8, 2.3), box(-1.1, -5.4, 7.4, 1.1, -2, 8.6)), gold);
+  g.fill(any(ball(0, -2.5, 9.2, 0.9)), black);
+  g.fill(box(-9, -4, -6, 9, 0.4, 6), (x, y, z) => mat(hsv(frac(0.75 + 0.3 * noise(x * 0.3 + 4 * t, y * 0.3, z * 0.3, 81)), 0.55, 1), { glow: 1 }), (x, y, z) => 0.4 * noise(x * 0.5, z * 0.5 - t * 4, 1, 82, 4) - 0.1);
+});
+
+// its lid; the hinge is in the middle of the grid, the lid lies toward +z
+prop('LID', { n: 32 }, g => {
+  const arch = (x, y, z) => max(abs(x) - 10.8, -0.4 - y, hypot((z - 7.8) / 8, y / 6) - 1);
+  g.fill(arch, darkwood);
+  for (const x of [-9, 0, 9]) g.fill((X, y, z) => max(abs(X - x) - 1.3, -0.6 - y, hypot((z - 7.8) / 8.6, y / 6.7) - 1), gold);
+  g.fill((x, y, z) => max(abs(x) - 11.2, abs(y - 0.3) - 1, abs(z - 7.8) - 8.4), gold);
+});
+
+// ================================================================== Ember
+
+// a glowing coal: the fire in it beats
+prop('COAL', { frames: 6 }, (g, t) => {
+  const hot = mat(0xFFF1B8, { glow: 1 }), glow = mat(0xFF8A14, { glow: 1 }), dim = mat(0xC23A06, { glow: 0.9 });
+  g.fill((x, y, z) => hypot(x, y, z) - 5.7 - 2 * noise(x * 0.4 + 7, y * 0.4 + 7, z * 0.4 + 7, 91), (x, y, z) => { const c = crack(x, y, z, 92, 0.24), w = 0.05 + 0.045 * wave(t); return c < w * 0.4 ? hot : c < w ? glow : c < w * 1.5 ? dim : mat(0x2A1712, { lo: 0x0E0605, hi: 0x6B3A28 }); }, rough(0.4, 93));
+});
+
+// a volcano: lava runs down its sides
+prop('VOLCANO', { n: 32, frames: 6, time: 3 }, (g, t) => {
+  const rock = mat(0x3B2A26, { lo: 0x150B0A, hi: 0x7A5A4C }), ash = mat(0x57443C, { lo: 0x241814, hi: 0x9A8072 }), lava = [mat(0xC23A06, { glow: 1 }), mat(0xFF7A10, { glow: 1 }), mat(0xFFC23A, { glow: 1 }), mat(0xFFF3B8, { glow: 1 })];
+  const side = (x, y, z) => { const k = (y + 16) / 25, a = atan2(z, x); return hypot(x, z) - (15.4 * (1 - smooth(0, 1.05, k)) + 4.4 + 1.1 * sin(a * 5 + 1) * (1 - k) + 1.2 * (noise(x * 0.35, y * 0.35, z * 0.35, 101) - 0.5) * 2); };
+  g.fill((x, y, z) => max(side(x, y, z), y - 9 - 0.8 * noise(x * 0.5, 0, z * 0.5, 102)), (x, y, z) => (noise(x * 0.3, y * 0.3, z * 0.3, 103) > 0.55 ? ash : rock), rough(0.5, 104));
+  g.cut((x, y, z) => max(hypot(x, z) - 3.4, 4 - y));
+  g.fill((x, y, z) => max(hypot(x, z) - 3.7, 3 - y, y - 6.4), (x, y, z) => lava[clamp(floor(1.4 + 3 * noise(x * 0.5 + 4 * t, z * 0.5, 2, 105)), 0, 3)]);
+  g.tint((x, y, z) => { const a = atan2(z, x) + 0.35 * sin(y * 0.45), b = frac(a / TAU * 5 + 0.3) - 0.5; return max(abs(b) - 0.09 - 0.05 * sin(y * 0.6), 9 - hypot(x, z) - 6 - 30 * smooth(-16, -10, y) * 0, -13 - y); },
+    (x, y, z) => lava[clamp(floor(4.2 * noise(x * 0.4, y * 0.35 + t * 4, z * 0.4, 106, 4)), 0, 3)]);
+});
+
+// ================================================================== Glacier
+
+// a snowball with a few twigs and stones in it
+prop('SNOWBALL', { n: 22 }, g => {
+  g.fill((x, y, z) => hypot(x, y, z) - 9.4 - 1.2 * noise(x * 0.4 + 3, y * 0.4 + 3, z * 0.4 + 3, 111), mat(0xEAF6FF, { lo: 0x7FB2DC, hi: 0xFFFFFF }), rough(0.22, 112));
+  for (const [a, b] of [[[5, 6, 5], [8.6, 8.4, 4]], [[-7, -2, 6], [-9.6, -1, 8.4]], [[2, -8, -5], [3.6, -10.4, -7.4]]]) g.fill(rod(a, b, 0.8, 0.5), wood);
+  for (const [x, y, z] of [[-4, 7, 5], [8, -3, -3], [-6, -6, -4], [1, 2, 9.6]]) g.fill(ball(x, y, z, 1.5), mat(0x59636E));
+});
+
+// icicles that shoot up out of the ground
+prop('ICICLES', { n: 22 }, g => {
+  const ice = mat(0x8FD3FF, { lo: 0x2F7FC4, hi: 0xFFFFFF, gloss: 1 }), pale = mat(0xD9F2FF, { lo: 0x6DB4E6, hi: 0xFFFFFF, gloss: 1 });
+  [[0, 0, 0, 11, 0, 3.1], [-5, 1, -6.8, 5.5, 3, 2.2], [5, -1, 7.4, 6.5, -3, 2.3], [1, 5.4, 2.4, 3.4, 8, 1.9], [-1, -5.4, -3, 4.6, -7.6, 2]].forEach(([x, z, X, Y, Z, r], i) =>
+    g.fill(gem([x, -11, z], [X, Y, Z], r, 0.35), i % 2 ? pale : ice, (a, b) => (b > Y - 3 ? 0.35 : 0)));
+});
+
+// what is in a snow globe: a little house with light in its windows, and a tree
+prop('COTTAGE', { n: 24 }, g => {
+  const snow = mat(0xF4FAFF, { lo: 0x9CC4E4, hi: 0xFFFFFF }), glow = mat(0xFFC457, { glow: 1, hi: 0xFFFFFF });
+  g.fill(ell(0, -11.5, 0, 11.8, 2.6, 11.8), snow);
+  g.fill(box(-8, -10, -4, 2, -2.6, 5), wood, (x, y) => (frac(y * 0.5) > 0.5 ? 0.12 : -0.1));
+  g.fill((x, y, z) => max(abs(z - 0.5) - 6, abs(x + 3) * 0.85 + y - 3.6, -3 - y), snow);
+  g.fill(box(-1, 0, -2.4, 1.2, 4.4, 0), mat(0x8C5146));
+  g.fill(any(box(-6.4, -7.4, 5, -4, -5, 5.6), box(2, -7.4, -1.6, 2.6, -5, 1)), glow);
+  g.fill(box(-2.4, -10, 5, 0.4, -5.4, 5.6), darkwood);
+  g.fill(rod([7, -10, -2], [7, -6, -2], 0.9), darkwood);
+  for (const [y, r] of [[-7, 4.2], [-3.6, 3.3], [-0.6, 2.3]]) g.fill((x, Y, z) => max(hypot(x - 7, z + 2) - r * (1 - (Y - y) / 4.4), y - Y, Y - y - 4.4), (x, Y) => (Y - y > 2 && hash(floor(x), floor(Y), 3, 121) > 0.35 ? snow : mat(0x2E6B4F, { lo: 0x123325, hi: 0x6FBF95 })));
+});
+
+// ================================================================== Vampire
+
+// a bat; its wings beat
+prop('BAT', { n: 22, frames: 6, time: 1 }, (g, t) => {
+  const fur = mat(0x2A1118, { lo: 0x0C0407, hi: 0x6B3140 }), skin = mat(0x6B0F22, { lo: 0x2A0510, hi: 0xC43A55 }), lift = sin(TAU * t);
+  g.fill(any(ell(0, 0, -1, 1.9, 1.9, 3.2), ball(0, 0.8, 2.6, 1.9)), fur);
+  g.fill(both(gem([1.1, 1.8, 2.4], [2, 5, 2.2], 1, 0.3)), fur);
+  g.fill(both(ball(0.95, 1.2, 4.1, 0.7)), mat(0xFF3040, { glow: 1 }));
+  const wing = (x, y, z) => { const k = (abs(x) - 1) / 9.6, up = lift * 5.4 * k - 1.2 * lift * k * k * 3, back = 2.4 - 1.4 * k; return k < 0 || k > 1 ? 1 : max(abs(y - 0.4 - up) - 0.62, z - back, -4.6 + 2.3 * abs(sin(k * PI * 2.6)) - z); };
+  g.fill(wing, (x, y, z) => (abs(frac(abs(x) * 0.27) - 0.5) > 0.4 || z > 1 ? fur : skin));
+});
+
+/** The outline of a coffin that stands: narrow at the head and at the feet, wide at the shoulders. */
+const casket = (x, y, d = 0) => { const w = y > 6 ? 7.4 - (y - 6) * 0.42 : 3.6 + (y + 13.4) * 0.196; return max(abs(x) - w + d, abs(y) - 13.4 + d); };
+// a coffin that stands open
+prop('COFFIN', { n: 28 }, g => {
+  g.fill((x, y, z) => max(casket(x, y), abs(z) - 5), darkwood);
+  g.cut((x, y, z) => max(casket(x, y, 1.3), -3.4 - z));
+  g.fill((x, y, z) => max(casket(x, y, 1.3), z + 3.2, -4.4 - z), mat(0x8E0E26, { lo: 0x3E0410, hi: 0xE2566C }), (x, y) => 0.24 * cos(x * 1.7) * cos(y * 1.7));
+  g.tint((x, y, z) => max(z - 5.4, 4.2 - z), gold);
+});
+// its lid, with a cross on it
+prop('COFFIN_LID', { n: 28 }, g => {
+  g.fill((x, y, z) => max(casket(x, y), abs(z) - 1.2 - 0.9 * smooth(0, -3, casket(x, y))), darkwood);
+  g.tint((x, y) => -1.2 - casket(x, y), gold);
+  g.fill(any(box(-0.9, -6, 1, 0.9, 8, 3), box(-3.6, 3, 1, 3.6, 4.8, 3)), gold);
+});
+
+// a cup for giants, full of blood
+prop('CHALICE', { n: 28, frames: 4, time: 3 }, (g, t) => {
+  const r = y => y > 0 ? 4 + 6.4 * Math.sqrt(clamp(y / 11, 0, 1)) : y > -9 ? 1.6 + 1.3 * smooth(2.4, 0, abs(y + 4.5)) + 2.6 * smooth(-3, 0, y) : 2 + 5.4 * smooth(-9, -12, y);
+  g.fill((x, y, z) => max(hypot(x, z) - r(y), y - 12.4, -13 - y), gold, (x, y, z) => (abs(y - 9.6) < 0.8 ? 0.35 : abs(frac(atan2(z, x) / TAU * 8) - 0.5) < 0.08 && y > 0 && y < 9 ? -0.35 : 0));
+  g.cut((x, y, z) => max(hypot(x, z) - r(y) + 1.4, 2 - y));
+  g.fill((x, y, z) => max(hypot(x, z) - r(y) + 1.2, 1 - y, y - 10.6 - 0.5 * sin(x * 0.8 + TAU * t) * cos(z * 0.8)), mat(0xD0002A, { glow: 0.8, hi: 0xFF9AAA }), (x, y, z) => 0.25 * sin(x * 0.7 - z * 0.5 + TAU * t));
+  for (let i = 0; i < 6; i++) { const a = i / 6 * TAU; g.fill(ball(cos(a) * 9, 6, sin(a) * 9, 1.5), i % 2 ? mat(0xFF3355, { gloss: 1, hi: 0xFFD0D8 }) : mat(0x3A0010)); }
+});
+
+// ================================================================== Tremor
+
+// a rock with moss on it
+prop('BOULDER', { n: 18 }, g => {
+  g.fill((x, y, z) => hypot(x * 1.02, y * 1.1, z) - 6 - 3 * noise(x * 0.26 + 5, y * 0.26 + 5, z * 0.26 + 5, 131), (x, y, z) => (y > 2 && noise(x * 0.4, y * 0.4, z * 0.4, 132) > 0.56 ? mat(0x6F8F4A, { lo: 0x31431F, hi: 0xB4D184 }) : mat(0x9A8468, { lo: 0x453526, hi: 0xD9C6A6 })), rough(0.55, 133));
+});
+
+// a column of stone with an angry face on every side
+prop('PILLAR', { n: 20 }, g => {
+  const stone = mat(0xA08A6C, { lo: 0x4A3A28, hi: 0xE2D0AE }), dark = mat(0x5E4C38, { lo: 0x2A2016, hi: 0x9A8468 }), glow = mat(0xFFB13B, { glow: 1, hi: 0xFFF3C4 });
+  g.fill(any(box(-5.6, -10, -5.6, 5.6, 10, 5.6), box(-6.8, 7.6, -6.8, 6.8, 10, 6.8), box(-6.8, -10, -6.8, 6.8, -7.6, 6.8)), stone, rough(0.45, 141));
+  const face = (a, y) => { const x = abs(a); if (y > 2.4 && y < 4.4 && x > 1 && x < 4 && y < 4.6 - (4 - x) * 0.5) return glow; if (y > 4 && y < 5.4 && x < 4.6 && x > 0.6) return dark; if (y > -1.6 && y < 1.6 && x < 0.9) return dark; if (y > -4.8 && y < -2.8 && x < 3.8) return x % 2 < 1 && y > -3.8 ? stone : dark; return null; };
+  g.tint((x, y, z) => 5 - abs(z), (x, y) => face(x, y));
+  g.tint((x, y, z) => 5 - abs(x), (x, y, z) => face(z, y));
+});
+
+// a plate of ground that breaks loose
+prop('SLAB', { n: 18 }, g => {
+  g.fill((x, y, z) => max(abs(y + 0.5) - 2.2, hypot(x, z) - 6.4 - 2.6 * noise(cos(atan2(z, x)) * 2 + 4, sin(atan2(z, x)) * 2 + 4, 1, 151)), (x, y) => (y > 0.4 ? mat(0xB29A78, { lo: 0x57452F, hi: 0xEAD9B8 }) : mat(0x6B543C, { lo: 0x2D2115, hi: 0xA98C68 })), rough(0.5, 152));
+});
+
+// ================================================================== Zephyr
+
+// a cloud
+prop('CLOUD', { n: 20 }, g => {
+  g.fill(any(ball(-4.6, -0.6, 0, 3.9), ball(0, 1, 0.6, 5), ball(4.8, -0.4, 0, 3.8), ball(1.6, -0.8, -3.6, 3.7), ball(-1.8, -1, 3.8, 3.6), box(-7, -3.4, -3, 7, -1, 3)), mat(0xF2FFFB, { lo: 0x86C9B6, hi: 0xFFFFFF }));
+});
+
+// the wind itself: a cloud with cheeks, and it blows
+prop('WIND', { n: 26, frames: 4, time: 2 }, (g, t) => {
+  const cloud = mat(0xE8FFF7, { lo: 0x74BFA8, hi: 0xFFFFFF }), pink = mat(0xFFC9CF, { lo: 0xC98088 }), line = mat(0x2F6F5F), breath = mat(0xFFFFFF, { glow: 1 });
+  g.fill(any(ball(0, 0.5, -2, 7.8), ball(-6, 3.6, -4, 4.6), ball(6, 3.6, -4, 4.6), ball(0, 7, -4, 4.8), ball(-6.4, -3.4, -3, 4.4), ball(6.4, -3.4, -3, 4.4), ball(0, 1, -8.6, 4)), cloud);
+  g.fill(both(ball(4.4, -2, 3.4, 2.9 + 0.3 * wave(t))), pink);
+  g.fill(both(bend([[1.8, 3, 5.6], [3.2, 2.2, 5.4], [4.6, 3, 4.6]], 0.7)), line);
+  g.fill(ring([0, -2.6, 5.4], [0, 0, 1], 1.7, 0.75), line);
+  for (let i = 0; i < 3; i++) { const k = frac(t + i / 3); g.fill(ring([0, -2.6, 6 + 6.4 * k], [0, 0, 1], 1 + 2.6 * k, 0.45), breath); }
+});
+
+// ================================================================== Aeon
+
+// the blade of a pendulum: it hangs from the top of its grid and cuts to its left and right (x)
+prop('PENDULUM', { n: 28 }, g => {
+  const teal = mat(0x2EC4B6, { glow: 0.7, hi: 0xE0FFFB });
+  g.fill(rod([0, 14, 0], [0, 2, 0], 1.1), darkgold);
+  g.fill((x, y, z) => max(hypot(x, y + 1) - 12.4, y + 3.4 + 0.06 * x * x, abs(z) - 0.5 - 1.5 * clamp((12.4 - hypot(x, y + 1)) / 4, 0, 1)), gold);
+  g.tint((x, y) => 11 - hypot(x, y + 1), mat(0xFFF9E0, { glow: 0.6, hi: 0xFFFFFF }));
+  g.fill(disc([0, -4.6, 0], [0, 0, 1], 0, 4.2, 2.3), darkgold);
+  g.fill(disc([0, -4.6, 0], [0, 0, 1], 0, 3.3, 2.7), mat(0xFFF4D6, { hi: 0xFFFFFF }));
+  g.fill(any(rod([0, -4.6, 2.7], [0, -2.2, 2.7], 0.5), rod([0, -4.6, 2.7], [1.7, -5.4, 2.7], 0.5), rod([0, -4.6, -2.7], [0, -2.2, -2.7], 0.5), rod([0, -4.6, -2.7], [-1.7, -5.4, -2.7], 0.5)), black);
+  g.fill(ball(0, 1.4, 0, 2), teal);
+});
+
+// a rod of gold; abilities stretch it
+prop('ROD', { n: 8 }, g => { g.fill((x, y, z) => hypot(x, z) - 2.1, gold); });
+
+// a hand of a clock: it turns around the middle of its grid, lies flat and points toward +z
+prop('CLOCK_HAND', { n: 32 }, g => {
+  g.fill((x, y, z) => max(abs(y) - 1, z - 15.6, -3 - z, abs(x) - (z > 9.4 ? 2.9 * (15.8 - z) / 6.4 : 0.9 + 0.2 * abs(sin(z * 0.6)))), gold);
+  g.cut((x, y, z) => hypot(x, (z - 11.4) * 0.8) - 1);
+  g.fill(disc([0, 0, 0], [0, 1, 0], 0, 2.6, 1.6), darkgold);
+  g.fill(ball(0, 0, 0, 1.7), mat(0x2EC4B6, { glow: 0.8 }));
+});
+
+// ================================================================== Graviton
+
+// a thousand tons of iron
+prop('WEIGHT', { n: 24 }, g => {
+  g.fill((x, y, z) => max(max(abs(x), abs(z)) - (9.8 - (y + 11) * 0.17), y - 5, -11.4 - y), darkiron, rough(0.18, 161));
+  g.fill((x, y, z) => max(max(abs(x), abs(z)) - 5, y - 6.6, 4.6 - y), iron);
+  g.fill(ring([0, 8.2, 0], [0, 0, 1], 3, 1.15), iron);
+  const text = ['x   xxx xxx xxx', 'x   x x x x x x', 'x   x x x x x x', 'x   x x x x x x', 'x   xxx xxx xxx'], key = { x: mat(0xE0C3FF, { glow: 1 }) };
+  g.art(-7.5, -1, text, key);
+  g.art(-1.5, -7.4, [' x ', 'xxx', ' x '], key);
+  // the same on its back
+  for (const [r, row] of text.entries()) [...row].forEach((c, i) => { if (c === 'x') for (let z = -11.5; z < 0; z++) { const q = g.at(floor(12 - (-7.5 + i) - 0.5 + 0.5), floor(12 - 1 - r), floor(z + 12)); if (g.m[q]) { g.m[q] = key.x; g.adj[q] = 0; break; } } });
+});
+
+// ================================================================== Geode
+
+const amethyst = mat(0xC46BFF, { lo: 0x5A1FA0, hi: 0xFFE6FF, gloss: 1 }), pinkish = mat(0xF0A6FF, { lo: 0x8E3FC9, hi: 0xFFFFFF, gloss: 1 });
+// a big crystal that flies toward +z
+prop('CRYSTAL', { n: 20 }, g => {
+  const cut = (R, z0, z1, a0) => (x, y, z) => { let m = -9; for (let i = 0; i < 6; i++) { const a = a0 + i / 6 * TAU; m = max(m, x * cos(a) + y * sin(a)); } const k = z < 0 ? (z - z0) / 7 : (z1 - z) / 6; return max(m - R * clamp(k, 0, 1), z - z1, z0 - z); };
+  g.fill(cut(4.4, -9.6, 9.8, 0.3), amethyst, (x, y) => (sin(atan2(y, x) * 3 + 0.9) > 0 ? 0.22 : -0.2));
+  g.tint((x, y, z) => 6.2 - z, pinkish);
+  for (const [a, l] of [[0.6, 4], [2.4, 2.6], [4.4, 3.4]]) g.fill(gem([cos(a) * 3, sin(a) * 3, -6], [cos(a) * 6.4, sin(a) * 6.4, l], 1.7, 0.4), pinkish);
+});
+// a splinter of it
+prop('SHARD', {}, g => g.fill(gem([0, 0, -7.6], [0, 0, 7.9], 2, 0.35), amethyst, (x, y) => (x * 0.7 + y > 0 ? 0.28 : -0.2)));
+// crystals that shoot up out of the ground
+prop('CRYSTALS', { n: 22 }, g => {
+  [[0, 0, 0.6, 11, -0.6, 3.2], [-4.6, 1, -7.4, 4.8, 3, 2.4], [4.6, 1.6, 8, 5.8, 3.4, 2.3], [0, -4.6, 1, 6.4, -8, 2.3]].forEach(([x, z, X, Y, Z, r], i) =>
+    g.fill(gem([x, -11, z], [X, Y, Z], r, 0.5), i % 2 ? pinkish : amethyst, (a, b, c) => ((a - x) * 0.8 + (c - z) * 0.5 > 0 ? -0.18 : 0.2)));
+});
+// a prism of glass; light turns into colours in it
+prop('PRISM', { n: 18, frames: 6 }, (g, t) => {
+  const tri = (x, z) => max(z - 4.6, 0.866 * abs(x) - 0.5 * z - 4.6);
+  g.fill((x, y, z) => max(tri(x, z), abs(y) - 7.6), (x, y, z) => mat(hsv(frac(y * 0.055 + x * 0.03 + t), 0.42, 1), { glow: 0.75, hi: 0xFFFFFF }));
+  g.tint((x, y, z) => max(-0.9 - tri(x, z), 0) + (max(z - 4.6, 0.866 * x - 0.5 * z - 4.6, -0.866 * x - 0.5 * z - 4.6) > -0.8 && (abs(tri(x, z)) < 0.9 && (abs(x) > 6.4 || z < -7.4)) ? -1 : abs(y) > 6.6 ? -1 : 1), white);
+  g.fill(any(gem([0, 7.4, 0], [0, 9, 0], 1.6, 0.1), gem([0, -7.4, 0], [0, -9, 0], 1.6, 0.1)), gold);
+});
+
+// ================================================================== Grimoire
+
+const paper = mat(0xF3E7C8, { lo: 0xA88E5E, hi: 0xFFFDF2 }), ink = mat(0x3A2A6A), rune = mat(0x8F5CFF, { glow: 1, hi: 0xE6D8FF });
+// a page out of the book
+prop('PAGE', { n: 18 }, g => {
+  const bow = (x, y) => 0.9 * sin(x * 0.28) + 0.05 * y;
+  g.fill((x, y, z) => max(abs(x) - 5.6, abs(y) - 8.4, abs(z - bow(x, y)) - 0.75), paper);
+  g.tint((x, y) => (abs(x) < 4.6 && y < 7.4 && y > -7.6 && ((floor(y) % 2) + 2) % 2 === 0 && !(y > 2.4 && x < 0) && !(x > 2 && floor(y / 2) % 3 === 0) ? -1 : 1), ink);
+  g.tint((x, y) => max(abs(hypot(x + 2.6, y - 5) - 1.5) - 0.6, -9), rune);
+});
+// half of a book that lies open: its spine is in the middle of the grid, the pages lie toward +x
+prop('BOOK', { n: 32 }, g => {
+  const cover = mat(0x3B2580, { lo: 0x170C3A, hi: 0x8F78E0 });
+  g.fill(box(-0.6, -3.6, -13.6, 15.4, -2.2, 13.6), cover, rough(0.2, 171));
+  g.fill((x, y, z) => max(-0.2 - x, x - 14, abs(z) - 12.4, -2.4 - y, y - 1.2 - 1.1 * sin(clamp(x / 14, 0, 1) * PI) + 1.4 * smooth(2, 0, x)), paper, (x, y) => (y < 0.4 && frac(y) > 0.5 ? -0.16 : 0));
+  g.tint((x, y, z) => max(0.8 - y, abs(x - 7.4) - 5, abs(z) - 10, abs(frac(z * 0.34) - 0.5) - 0.2, floor(z * 0.34) % 5 === 2 && x > 8 ? 1 : -1, abs(z) < 3.4 ? 1 : -1), ink);
+  g.tint((x, y, z) => max(0.6 - y, min(abs(hypot(x - 7.2, z) - 2.9) - 0.55, max(abs(x - 7.2) - 0.55, abs(z) - 2.4), max(abs(z) - 0.55, abs(x - 7.2) - 2.4))), rune);
+  for (const z of [-12, 12]) g.fill(box(12.4, -4, z - 1.8, 15.8, -1.8, z + 1.8), gold);
+});
+// a quill for giants: its nib is at the bottom of the grid
+prop('QUILL', { n: 32 }, g => {
+  const line = y => 0.012 * (y + 15) * (y + 15) * 0.8;
+  g.fill((x, y, z) => max(-7.4 - y, y - 15.6, abs(z) - 0.8, abs(x - line(y)) - 4.4 * Math.sqrt(clamp((15.8 - y) / 9, 0, 1)) * smooth(-7.6, -2, y) * (frac(y * 0.21 + abs(x - line(y)) * 0.12) > 0.16 ? 1 : 0.35)), (x, y) => (abs(x - line(y)) > 2.6 ? mat(0x00BFFF, { lo: 0x0A4A8A, hi: 0xB8F0FF }) : mat(0x7A4DFF, { lo: 0x2F1A80, hi: 0xD8C8FF })));
+  g.fill((x, y, z) => max(-11 - y, y - 15, hypot(x - line(y), z) - 0.95), bone);
+  g.fill(gem([line(-10), -10, 0], [0, -15.9, 0], 1.5, 0.2), gold);
+  g.fill(ball(0, -15, 0, 1), rune);
+});
+
+// ================================================================== Ashborn
+
+// the phoenix: it flies toward +z, and its wings beat
+prop('PHOENIX', { n: 32, frames: 6, time: 2 }, (g, t) => {
+  const hot = mat(0xFFF6C8, { glow: 1 }), yellow = mat(0xFFC21C, { glow: 1 }), orange = mat(0xFF7B00, { glow: 1 }), crimson = mat(0xE02A00, { glow: 1 }), up = sin(TAU * t);
+  g.fill((x, y, z) => { const k = (abs(x) - 1.2) / 14.4, lift = up * 7.4 * k * (1.15 - 0.45 * k) + 1; return k < 0 || k > 1 ? 1 : max(abs(y - lift) - 0.85, z - 5.4 + 5.2 * k * k, -3.4 - 5.4 * (1 - abs(k - 0.42)) * (0.72 + 0.28 * abs(sin(abs(x) * 0.9))) - z); },
+    (x, y, z) => { const k = (z + 8) / 13 + 0.12 * noise(x * 0.5, z * 0.5 + 4 * t, 1, 181, 4); return k > 0.86 ? hot : k > 0.6 ? yellow : k > 0.32 ? orange : crimson; });
+  g.fill(bend(curve([[0, 0, -5], [0, 0.6, 1], [0, 2.4, 6], [0, 4.4, 9]]), 2.5, 1.6), orange);
+  g.fill(ball(0, 5, 10, 2.3), yellow);
+  g.fill(gem([0, 4.6, 11.4], [0, 3.8, 15], 1.1, 0.1), gold);
+  g.fill(both(ball(1.4, 5.7, 11.2, 0.65)), black);
+  for (const [x, l] of [[-0.8, 7.6], [0, 9.6], [0.8, 7.6]]) g.fill(gem([x, 6.6, 9.4], [x * 3, l, 6], 0.8, 0.3), crimson);
+  for (const [x, z] of [[-3.4, -14], [0, -15.8], [3.4, -14]]) g.fill(bend(curve([[x * 0.2, 0, -5], [x * 0.6, 0.7 * sin(TAU * t), -9], [x, -0.7 * sin(TAU * t), z]]), 1.5, 0.5), (a, b, c) => (c < -11 ? crimson : c < -8 ? orange : yellow));
+});
+// its egg: the shell cracks, and light comes out
+prop('EGG', { n: 20, frames: 6, time: 2 }, (g, t) => {
+  const shell = (x, y, z) => hypot(x / (6.6 - 0.16 * y), y / 9.2, z / (6.6 - 0.16 * y)) - 1;
+  g.fill((x, y, z) => shell(x, y, z) * 6, (x, y, z) => { const c = crack(x, y, z, 191, 0.24), w = 0.04 + 0.05 * wave(t); return c < w * 0.5 ? mat(0xFFF6C8, { glow: 1 }) : c < w ? mat(0xFFA41C, { glow: 1 }) : noise(x * 0.4, y * 0.4, z * 0.4, 192) > 0.6 ? mat(0xC7381A, { lo: 0x5C1206, hi: 0xFF9A6E }) : mat(0xE8602A, { lo: 0x7C2508, hi: 0xFFC79A, gloss: 1 }); });
+});
+
+// ================================================================== Odinson
+
+// the hammer; its head is up
+prop('HAMMER', { n: 26 }, g => {
+  const steel = mat(0x93A3B8, { lo: 0x3A4556, hi: 0xF4FAFF, gloss: 1 }), glow = mat(0x9FE0FF, { glow: 1, hi: 0xFFFFFF });
+  g.fill((x, y, z) => max(abs(x) - 9.6, abs(y - 6.4) - 5, abs(z) - 5, abs(x) + abs(y - 6.4) - 13, abs(x) + abs(z) - 13, abs(y - 6.4) + abs(z) - 8.6), steel);
+  for (const x of [-6.6, 6.6]) g.tint((X) => abs(X - x) - 0.7, gold);
+  const mark = ['  x  ', ' xxx ', 'x x x', '  x  ', ' x x ', '  x  '];
+  g.art(-2, 9, mark, { x: glow });
+  g.tint((x, y, z) => max(z + 4.4, abs(abs(x) - (y - 3.4) * 0.5) - 0.7, abs(y - 6.4) - 2.8), glow);
+  g.fill(rod([0, 1.6, 0], [0, -10.6, 0], 1.45), mat(0x6A3E22, { lo: 0x2C1608, hi: 0xB07A50 }), (x, y, z) => (frac(y * 0.4 + atan2(z, x) / TAU) > 0.5 ? 0.22 : -0.12));
+  g.fill(ball(0, -11.4, 0, 1.7), gold);
+  g.fill(ring([0, -12.2, 0], [1, 0, 0], 0.01, 0.8), gold);
+});
+
+const scale = mat(0x3E6FB0, { lo: 0x142A52, hi: 0xA9D8FF }), belly = mat(0xC9D6E4, { lo: 0x6A7B92, hi: 0xFFFFFF });
+// the serpent that lies around the world: its head, toward +z
+prop('SERPENT_HEAD', { n: 26, frames: 4, time: 3 }, (g, t) => {
+  const open = 1.4 + 1.2 * wave(t), glow = mat(0xFFF07A, { glow: 1, hi: 0xFFFFFF });
+  g.fill(any(ell(0, 2.6, -2, 6.2, 5, 8), ell(0, 1.8, 6, 4.4, 2.9, 6.4)), scale, (x, y, z) => (frac(z * 0.3 + abs(x) * 0.24) < 0.3 ? -0.25 : 0));
+  g.fill(any(ell(0, -3 - open, 2.6, 4, 1.7, 8.4), ell(0, -3, -6, 4.6, 4, 4)), belly);
+  g.fill(both(gem([3, 0, 9.6], [2.7, -3.6 - open * 0.4, 10], 1, 0.1)), bone);
+  g.fill(both(gem([2.6, -1.6 - open, 8.4], [2.4, 0.8 - open * 0.3, 8.8], 0.8, 0.1)), bone);
+  g.fill(both(ball(4.2, 4.4, 2, 1.5)), glow);
+  g.fill(both(ball(4.7, 4.5, 2.7, 0.7)), black);
+  g.fill(both(gem([4, 5.4, -4], [9.4, 9.6, -11], 1.6, 0.2)), mat(0x22406E, { hi: 0x7FA8E0 }));
+  g.fill((x, y, z) => max(abs(x) - 0.8, 6 - y, y - 12 + abs(z + 6) * 0.9), glow);
+});
+// a piece of its body, along z, with a fin on its back
+prop('SERPENT_BODY', { n: 20 }, g => {
+  g.fill((x, y, z) => hypot(x, y) - 6.6, (x, y) => (y < -3 ? belly : scale), (x, y, z) => (abs(frac(z * 0.2 + atan2(y, x) * 0.95) - 0.5) + abs(frac(z * 0.2 - atan2(y, x) * 0.95) - 0.5) < 0.34 ? 0.24 : -0.12));
+  g.fill((x, y, z) => max(abs(x) - 0.9, 5 - y, y - 9.8 + 3 * abs(sin(z * 0.32))), mat(0xFFF07A, { glow: 0.8 }));
+});
+
+// ================================================================== Tengu
+
+// a red mask with a long nose
+prop('MASK', { n: 28 }, g => {
+  const skin = mat(0xC4202C, { lo: 0x5A0610, hi: 0xFF8A80, gloss: 1 }), hair = mat(0xF4F6FF, { lo: 0x98A2C8, hi: 0xFFFFFF }), glow = mat(0xFFE34A, { glow: 1, hi: 0xFFFFFF });
+  g.fill(all(ell(0, 0, 0, 9.2, 10.4, 6.4), (x, y, z) => -1.6 - z), skin);
+  g.fill(bend(curve([[0, 0.6, 5], [0, 1.2, 9], [0, 2, 13.4]]), 2.1, 1.3), skin);
+  g.fill(both((x, y, z) => max(abs(y - 6.2 - (x - 4) * 0.36) - 1.5, abs(x - 4.4) - 3.7, abs(z - 5) - 2.2)), hair);
+  g.fill(both(ell(4, 2.4, 4.6, 2.3, 1.7, 1.8)), black);
+  g.fill(both(ball(4, 2.4, 6, 1.15)), glow);
+  g.fill((x, y, z) => max(abs(y + 5.6) - 1.3 - 0.05 * x * x * 0.4, abs(x) - 5, abs(z - 4.2) - 1.8), black);
+  g.fill(both(gem([3.4, -6.6, 4.8], [3.4, -2.6, 5.8], 0.9, 0.2)), bone);
+  g.fill(any(both(bend(curve([[8, 5, 0], [11, 1, -1], [11.4, -7, -1.6]]), 2.4, 1)), bend(curve([[0, -8.6, 3], [0, -11.4, 3.4], [0, -13.4, 2]]), 2.8, 1)), hair);
+  g.fill((x, y, z) => max(abs(x) - 3.2, abs(y - 11.4) - 1.8, abs(z - 1) - 2.4), mat(0x1A1F3D, { hi: 0x5A64A0 }));
+});
+// one of its feathers: blue as the night, with a light edge; it flies toward +z
+prop('FEATHER', { n: 24 }, g => {
+  const dark = mat(0x3D4FA8, { lo: 0x141B4A, hi: 0x9FB4FF }), light = mat(0xE6F3FF, { glow: 0.7, hi: 0xFFFFFF });
+  const wide = z => 4.4 * smooth(11.6, 5, z) * smooth(-9.5, -3, z), cut = (x, z) => frac(z * 0.3 + abs(x) * 0.34) < 0.2 && abs(x) > 1.4;
+  g.fill((x, y, z) => max(abs(y - 0.06 * x * x + 0.5) - 0.7, abs(x) - wide(z), cut(x, z) ? 1 : -1), dark, (x, y, z) => (frac(z * 0.3 + abs(x) * 0.34) - 0.5) * 0.4);
+  g.tint((x, y, z) => wide(z) - 1.1 - abs(x), light);
+  g.fill(rod([0, -0.2, -11.6], [0, -0.2, 9], 0.75, 0.4), light);
+});
+
+// its fan of feathers; the handle is at the bottom
+prop('FAN', { n: 28 }, g => {
+  for (let i = 0; i < 9; i++) {
+    const a = (i - 4) * 0.27, d = [sin(a), cos(a)];
+    g.fill((x, y, z) => { const u = x * d[0] + (y + 9) * d[1], v = x * d[1] - (y + 9) * d[0]; return max(abs(z - (i % 2 ? 0.6 : -0.6)) - 0.7, 2 - u, u - 21.5 + 0.7 * abs(i - 4), abs(v) - 2.9 * smooth(1, 12, u) * (frac(u * 0.22 + abs(v) * 0.2) > 0.12 ? 1 : 0.4)); },
+      (x, y) => { const u = hypot(x, y + 9); return u > 17.5 ? mat(0xE6F3FF, { hi: 0xFFFFFF }) : i % 2 ? mat(0x5E70C9, { lo: 0x222C66, hi: 0xC5D0FF }) : mat(0x3D4B9A, { lo: 0x171E48, hi: 0x9BA9F0 }); });
+  }
+  g.fill(rod([0, -7, 0], [0, -13.6, 0], 1.5), mat(0xC4202C, { lo: 0x5A0610 }));
+  g.fill(ball(0, -7.4, 0, 2.3), gold);
+});
+
+// ================================================================== Bramble
+
+const leaf = mat(0x5DBB63, { lo: 0x1F5227, hi: 0xC8F2B4 }), deepleaf = mat(0x2F7A3C, { lo: 0x0F3316, hi: 0x86CC83 });
+// half of the mouth of a plant: the hinge is in the middle of the grid, it lies toward +x and its inside is up
+prop('JAW', { n: 32 }, g => {
+  const half = (x, y, z, r) => max(hypot(x / 15, z / 11.4) - r, 0.2 - x);
+  g.fill((x, y, z) => { const q = hypot(x / 15, z / 11.4), h = -2.4 + 5 * q * q; return max(half(x, y, z, 0.96), abs(y - h) - 1.2); }, (x, y, z) => (y > -2.4 + 5 * hypot(x / 15, z / 11.4) ** 2 ? mat(0xE8506A, { lo: 0x7A1530, hi: 0xFFB3BF }) : leaf), (x, y, z) => (abs(frac(atan2(z, x) * 2.2) - 0.5) > 0.42 ? -0.2 : 0));
+  for (let i = -5; i <= 5; i++) { const a = i * 0.27, c = cos(a) * 14, s = sin(a) * 10.8; if (c > 1) g.fill(gem([c, 2, s], [c * 1.04, 8.6, s * 1.06], 0.95, 0.1), bone); }
+});
+// a piece of a vine, along z
+prop('VINE', { n: 18 }, g => {
+  g.fill((x, y, z) => hypot(x - 0.9 * sin(z * 0.35), y - 0.9 * cos(z * 0.35)) - 1.9, deepleaf, rough(0.3, 201));
+  for (const [z, a] of [[-6, 0.4], [-2, 2.6], [2, 4.6], [6, 1.5]]) g.fill(gem([cos(a) * 1.4, sin(a) * 1.4, z], [cos(a) * 5, sin(a) * 5, z + 1.4], 0.95, 0.1), mat(0xE57373, { hi: 0xFFD8D0 }));
+  for (const [z, a] of [[-4, 3.6], [4.4, 0]]) g.fill((x, y, Z) => { const u = x * cos(a) + y * sin(a), v = Z - z, w = -x * sin(a) + y * cos(a); return max(abs(w) - 0.6, hypot((u - 4.6) / 3.8, v / 2.1) - 1); }, leaf);
+});
+// a tree that is angry
+prop('TREE', { n: 32 }, g => {
+  const bark = mat(0x5A3D26, { lo: 0x22140A, hi: 0xA47C56 }), glow = mat(0xC8FF6A, { glow: 1, hi: 0xFFFFFF });
+  g.fill((x, y, z) => max(hypot(x, z) - 3.7 - 2.8 * smooth(-8, -16, y) * (0.6 + 0.4 * abs(sin(atan2(z, x) * 2.5))) - 0.8 * smooth(2, 7, y), y - 7, -16 - y), bark, (x, y, z) => 0.3 * (noise(atan2(z, x) * 2.4 + 5, y * 0.12, 2, 211) - 0.5) * 2);
+  for (const [a, y, l] of [[0.3, 3, 10.5], [2.7, 4, 10.5], [-1.4, 5, 8], [1.6, 5, 8]]) g.fill(bend(curve([[0, y, 0], [cos(a) * l * 0.5, y + 1.6, sin(a) * l * 0.5], [cos(a) * l, y + 0.4, sin(a) * l]]), 1.9, 0.8), bark);
+  for (const [x, y, z, r] of [[0, 11.4, 0, 5.4], [8.4, 6.6, 3, 4.2], [-8.4, 7.4, 3, 4.3], [1, 8.6, -7.4, 4], [0, 9, 7, 3.4]]) g.fill((X, Y, Z) => hypot(X - x, Y - y, Z - z) - r - 1.1 * (noise(X * 0.6, Y * 0.6, Z * 0.6, 212) - 0.5) * 2, (X, Y, Z) => (noise(X * 0.5, Y * 0.5, Z * 0.5, 213) > 0.5 ? leaf : deepleaf), rough(0.4, 214));
+  g.fill(both((x, y, z) => max(abs(x - 1.9) - 1.3, abs(y - 0.4 - (x - 1.9) * 0.6) - 0.9, abs(z - 4) - 1.4)), glow);
+  g.fill((x, y, z) => max(abs(x) - 2.7, abs(y + 4.4 + 0.12 * x * x) - 1.1, abs(z - 4.4) - 1.6), black);
+  g.fill((x, y, z) => max(abs(x) - 2.4, abs(y + 4.4 + 0.12 * x * x) - 0.6, abs(z - 5) - 1.4, abs(frac(x * 0.5) - 0.5) - 0.3), glow);
+});
+
+// ================================================================== Torrent
+
+const sea = mat(0x1E88E5, { lo: 0x0D3B78, hi: 0xA5DCFF, gloss: 1 }), foam = mat(0xF4FCFF, { glow: 0.5, lo: 0x9CD4F4 }), deepsea = mat(0x11559C, { lo: 0x08264E, hi: 0x5FB0F0 });
+// a wave that breaks toward +z
+prop('BREAKER', { n: 32, frames: 6, time: 2 }, (g, t) => {
+  g.fill((x, y, z) => { const e = 1 - 0.55 * (x / 16) ** 4, h = 21 * e, k = clamp((y + 16) / h, 0, 1), back = -11 + 10 * k * k + 6 * smooth(0.7, 1, k), front = 7 - 12.5 * smooth(0, 0.55, k) + 14.4 * smooth(0.6, 1, k); return max(back - z, z - front, y + 16 - h); },
+    (x, y, z) => { const k = (y + 16) / 21, f = noise(x * 0.5 + 4, y * 0.4 + 4 * t, z * 0.4, 221, 4); return k > 0.86 - 0.12 * f || (k < 0.12 + 0.1 * f && z > 0) ? foam : abs(frac(k * 3 + x * 0.06 + t) - 0.5) < 0.12 ? mat(0x6FC6FF, { hi: 0xFFFFFF }) : k < 0.4 ? deepsea : sea; });
+  for (let i = 0; i < 14; i++) { const k = frac(t + i * 0.37), x = (hash(i, 1, 1, 222) - 0.5) * 28; g.dot(floor(x) + 0.5, floor(4 + 5 * k - 9 * k * k) + 0.5, floor(6 + 7 * k) + 0.5, foam); }
+});
+// an arm of the kraken: its foot is at the bottom of the grid, it sways
+prop('TENTACLE', { n: 32, frames: 6, time: 3 }, (g, t) => {
+  const skin = mat(0x2C5FA8, { lo: 0x0D2450, hi: 0x86C0F4, gloss: 1 }), pale = mat(0xB3E5FC, { lo: 0x4E93BC, hi: 0xFFFFFF }), a = sin(TAU * t) * 2.4, b = cos(TAU * t) * 1.8;
+  const way = curve([[0, -16, 0], [0.6 * a * 0.3, -8, -1.6], [a * 0.8, 0, -1], [a * 1.1, 7, 3 + b * 0.4], [a * 0.7, 11.6, 9 + b * 0.5], [a * 0.2, 9.6, 12.6]], 5);
+  g.fill(bend(way, 4.2, 0.9), skin, (x, y, z) => (frac(y * 0.24) < 0.2 ? -0.16 : 0));
+  way.forEach((p, i) => { if (i < 3 || i % 2 || i > way.length - 3) return; const q = way[i + 1], d = unit([0, -(q[2] - p[2]), q[1] - p[1]]), r = 4.2 - 3.3 * i / way.length; g.fill(ball(p[0], p[1] + d[1] * r, p[2] + d[2] * r, 0.55 + r * 0.32), pale); });
+});
+
+// ================================================================== Miasma
+
+// a wasp
+prop('WASP', { n: 16, frames: 2, time: 1 }, (g, t) => {
+  g.fill(ell(0, 0, -2.6, 2.3, 2.3, 4.2), (x, y, z) => (frac(z * 0.34) > 0.5 ? mat(0xD6F03A, { hi: 0xFFFFC4 }) : black));
+  g.fill(any(ball(0, 0.4, 2.2, 1.9), ball(0, 0.2, 4.6, 1.5)), mat(0x33402A, { hi: 0x7A8C64 }));
+  g.fill(gem([0, 0, -6], [0, -0.6, -7.9], 0.8, 0.1), bone);
+  g.fill(both(ball(0.9, 0.6, 5.5, 0.75)), mat(0xE6FF5C, { glow: 1 }));
+  g.fill(both((x, y, z) => { const u = x - 1.2; return max(abs(y - 1.8 - (t < 0.5 ? 0.62 : -0.1) * u) - 0.55, hypot((u - 2.8) / 3.4, (z - 0.4) / 1.9) - 1); }), mat(0xE8FFF0, { a: 150, glow: 0.6 }));
+});
+// a toad full of poison: its throat swells
+prop('TOAD', { n: 24, frames: 4, time: 3 }, (g, t) => {
+  const skin = mat(0x7FAE2B, { lo: 0x33490F, hi: 0xD4F07A }), pale = mat(0xE6F0A0, { lo: 0x8E9A4A, hi: 0xFFFFF0 }), wart = mat(0x9C4DB8, { glow: 0.5, hi: 0xF0C0FF });
+  g.fill(ell(0, -3.4, -1.6, 7.4, 5.6, 8), skin);
+  g.fill(ell(0, 0.4, 4.4, 6.4, 4.2, 5.4), skin);
+  g.fill(ell(0, -4.6, 5, 4.6 + wave(t), 3.4 + 1.6 * wave(t), 4 + 1.3 * wave(t)), pale);
+  g.fill(both(ell(6.4, -6.6, -4, 3, 3, 5)), skin);
+  g.fill(both(any(rod([5, -4, 4], [6.8, -10.4, 6.4], 1.7, 1.1), ell(7, -10.9, 7.4, 2.2, 1, 2.8), ell(7.2, -10.9, -1.4, 2.4, 1, 3.6))), skin);
+  g.fill(both(ball(3.8, 4.4, 4, 2.5)), skin);
+  g.fill(both(ball(4.2, 4.9, 5.4, 1.7)), mat(0xFFD23F, { glow: 0.8, hi: 0xFFFFFF }));
+  g.fill(both(box(3.2, 4.5, 6.4, 5.4, 5.4, 8)), black);
+  g.tint((x, y, z) => max(abs(y - 0.4 + 0.02 * x * x) - 0.55, 6 - z), mat(0x33490F));
+  for (const [x, y, z] of [[3, 2, -3], [-4, 1.6, -5], [0, 2.4, -1], [-2, 1.8, -8], [5, -0.4, -7], [-6, -1, -1], [6.4, -1, 0]]) g.fill(ball(x, y, z, 1.35), wart);
+});
+// the mask of a plague doctor
+prop('BEAK', { n: 28 }, g => {
+  const hide = mat(0x4A3B2E, { lo: 0x1C140E, hi: 0x8E7660 }), hat = mat(0x1E1B1A, { lo: 0x0A0808, hi: 0x5A524E });
+  g.fill(ell(0, 0, -2, 6.4, 7.2, 6.4), hide);
+  g.fill(bend(curve([[0, -0.6, 3], [0, -1.4, 8], [0, -4.6, 13.4]]), 3.4, 0.7), hide, (x, y, z) => (frac(z * 0.4) < 0.2 ? -0.2 : 0));
+  g.fill(both(ball(3.4, 1.6, 3, 2.4)), gold);
+  g.fill(both(ball(3.7, 1.7, 3.9, 1.8)), mat(0xC6FF3A, { glow: 1, hi: 0xFFFFFF }));
+  g.fill(any(disc([0, 5.4, -2], [0, 1, 0], 0, 10.4, 0.9), (x, y, z) => max(hypot(x, z + 2) - 5.6 + 0.16 * (y - 5), 5 - y, y - 13)), hat);
+  g.fill((x, y, z) => max(abs(hypot(x, z + 2) - 5.4) - 0.9, abs(y - 7.2) - 0.8), mat(0xA4D233));
+  g.fill((x, y, z) => max(hypot(x, z + 2) - 6.6 - 0.35 * (-6 - y), y + 5, -13.4 - y), hat);
+});
+
+// ================================================================== Volt
+
+// a coil that makes lightning
+prop('COIL', { n: 28, frames: 4, time: 2 }, (g, t) => {
+  const copper = mat(0xD9773A, { lo: 0x6E2F0E, hi: 0xFFD0A4, gloss: 1 }), arc = mat(0x7CF6FF, { glow: 1, hi: 0xFFFFFF });
+  g.fill(any(disc([0, -12.6, 0], [0, 1, 0], 0, 7.4, 1.4), disc([0, -10.4, 0], [0, 1, 0], 0, 5.4, 1.2)), darkiron);
+  g.fill((x, y, z) => max(hypot(x, z) - 3, abs(y + 2) - 8.6), iron);
+  g.fill((x, y, z) => max(abs(hypot(x, z) - 3.5) - 0.9, abs(y + 2.4) - 6.6, abs(frac(y * 0.42 + atan2(z, x) / TAU) - 0.5) - 0.28), copper);
+  g.fill(ring([0, 7.4, 0], [0, 1, 0], 5, 2.3), mat(0xC9D6E6, { lo: 0x56657A, hi: 0xFFFFFF, gloss: 1 }));
+  g.fill(ball(0, 8.4, 0, 3.4), arc);
+  for (let i = 0; i < 4; i++) { const a = i * TAU / 4 + t * 2.4, p = []; for (let k = 0; k <= 5; k++) p.push([cos(a) * (5.6 + k * 1.3) + (hash(i, k, floor(t * 4), 231) - 0.5) * 2.4, 8 + (hash(i, k, floor(t * 4), 232) - 0.4) * 5, sin(a) * (5.6 + k * 1.3)]); g.fill(bend(p, 0.6, 0.35), arc); }
+});
+
+// ================================================================== Echo
+
+const cyan = mat(0x19D3C5, { glow: 0.9, hi: 0xE8FFFB });
+// a note
+prop('NOTE', { n: 18 }, g => {
+  g.fill(turnZ(20, ell(-3, -5.4, 0, 3.7, 2.7, 2.2), -3, -5.4), cyan);
+  g.fill(box(-0.6, -5.4, -0.9, 1, 7.6, 0.9), cyan);
+  g.fill(bend(curve([[0.4, 7, 0], [3.4, 4.6, 0], [5.6, 2.4, 0], [4.6, -1.4, 0]]), 1.7, 0.6), cyan);
+});
+// a mouth that screams
+prop('MOUTH', { n: 24, frames: 4, time: 2 }, (g, t) => {
+  const lips = mat(0x0E7C7F, { lo: 0x043436, hi: 0x7FF5EA, gloss: 1 }), open = 6.4 + 1.6 * wave(t), wide = 8 - 0.8 * wave(t);
+  g.fill((x, y, z) => max(abs(hypot(x / wide, y / open) - 1) * 6 - 1.6, abs(z) - 2.6 + 0.6 * abs(hypot(x / wide, y / open) - 1) * 6), lips);
+  g.fill((x, y, z) => max(hypot(x / wide, y / open) - 0.98, abs(z + 0.8) - 1), black);
+  g.fill((x, y, z) => max(hypot(x / wide, y / open) - 0.94, abs(z - 0.4) - 1.1, open * 0.52 - abs(y) + 0.02 * x * x, abs(frac(x * 0.36) - 0.5) > 0.42 ? 1 : -1), bone);
+  g.fill(ell(0, -open * 0.42, 0.4, 3.4, 1.9, 1.4), mat(0x19D3C5, { glow: 0.7 }));
+});
+
+// ================================================================== Alchemist
+
+// a round flask; what is in it boils
+prop('FLASK', { n: 20, frames: 6, time: 2 }, (g, t) => {
+  const glass = mat(0xDCE8FF, { a: 120, glow: 0.3, hi: 0xFFFFFF, gloss: 1 }), a = mat(0xE040FB, { glow: 0.9, hi: 0xFFFFFF }), b = mat(0x76FF03, { glow: 0.9, hi: 0xFFFFFF });
+  g.fill(ball(0, -2.4, 0, 6.8), glass);
+  g.fill((x, y, z) => max(hypot(x, z) - 2.3, 2 - y, y - 7.4), glass);
+  g.fill(all(ball(0, -2.4, 0, 5.8), (x, y, z) => y + 1 - 0.5 * sin(x + TAU * t)), (x, y, z) => (noise(x * 0.4, y * 0.4 - 4 * t, z * 0.4, 241, 4) > 0.5 ? a : b));
+  for (let i = 0; i < 4; i++) { const k = frac(t + i / 4); g.fill(ball(2.4 * cos(i * 2), -5 + 5 * k, 2.4 * sin(i * 2), 0.9), white); }
+  g.fill((x, y, z) => max(hypot(x, z) - 2.6, 7 - y, y - 9.6), wood);
+});
+// a tall one with a drink that makes you small
+prop('BREW', { n: 20, frames: 4, time: 3 }, (g, t) => {
+  const r = y => y > 3 ? 2 : 2 + (3 - y) * 0.47, glass = mat(0xE8F4FF, { a: 120, glow: 0.3, gloss: 1 });
+  g.fill((x, y, z) => max(hypot(x, z) - r(y), y - 7.6, -9 - y), glass);
+  g.fill((x, y, z) => max(hypot(x, z) - r(y) + 1, y + 0.6 - 0.4 * sin(z + TAU * t), -8.2 - y), mat(0x38E1FF, { glow: 0.9, hi: 0xFFFFFF }), (x, y, z) => 0.3 * sin(y * 1.2 - TAU * t));
+  g.fill((x, y, z) => max(hypot(x, z) - 2.6, 7.2 - y, y - 9.4), darkwood);
+  g.fill((x, y, z) => max(abs(hypot(x, z) - r(y)) - 0.8, abs(y + 4.4) - 1.6, 1 - z), paper);
+});
+/** Somebody as big as a player: head, body, arms and legs of a grid 32 high. */
+const person = (g, what, pat, arms = 0) => {
+  const d = 0.4;
+  g.fill(any(box(-4 - d, 8 - d, -4 - d, 4 + d, 16, 4 + d), box(-4 - d, -4 - d, -2 - d, 4 + d, 8 + d, 2 + d), box(-4 - d, -16, -2 - d, 4 + d, -4 + d, 2 + d)), what, pat);
+  g.fill(both(turnX(-arms, box(4, -4 - d, -2 - d, 8 + d, 8 + d, 2 + d), 6, 0)), what, pat);
+};
+// somebody who turned into gold
+prop('GOLD_MAN', { n: 32 }, g => {
+  person(g, gold, rough(0.3, 251, 0.3));
+  g.tint((x, y, z) => max(abs(abs(x) - 2) - 1, abs(y - 12.4) - 0.6, 3 - z), darkgold);
+  g.tint((x, y, z) => max(abs(x) - 1.6, abs(y - 9.8) - 0.7, 3 - z), darkgold);
+  g.tint((x, y, z) => crack(x, y, z, 252, 0.2) - 0.02, mat(0xFFFBE0, { glow: 0.7 }));
+});
+
+// ================================================================== Drakon
+
+const dragon = mat(0x3A1450, { lo: 0x12051E, hi: 0x9A55C8, gloss: 1 }), hide = mat(0x7A2E9A, { lo: 0x34104A, hi: 0xD69AF2 }), flash = mat(0xFF4FD8, { glow: 1, hi: 0xFFFFFF }), horn = mat(0xD9C9E8, { lo: 0x7E6A94, hi: 0xFFFFFF });
+// a dragon's head without its lower jaw: it looks toward +z, the hinge of the jaw is in the middle of the grid
+prop('DRAGON_HEAD', { n: 32 }, g => {
+  g.fill(any(ell(0, 4, -3, 6.4, 5.6, 7), ell(0, 2.8, 7.4, 4.8, 3, 8)), dragon, (x, y, z) => (frac(z * 0.26 + abs(x) * 0.22) < 0.24 ? -0.22 : 0));
+  g.cut((x, y, z) => max(y - 0.4, -z + 1));
+  g.fill(both(ball(3, 5.2, 13, 1.5)), dragon);
+  g.fill(both(ball(3.2, 5.6, 14, 0.7)), flash);
+  g.fill(both((x, y, z) => { const k = frac(z * 0.34) - 0.5; return max(abs(x - 3.6 + max(0, z - 8) * 0.24) - 0.9, z - 14, 2 - z, y - 1.4, -2.8 + 6.4 * abs(k) - y); }), bone);
+  g.fill(both(ell(4.7, 6, 0.6, 1.7, 1.5, 2.3)), flash);
+  g.fill(both(ell(5.6, 6, 1.4, 1, 1.2, 0.7)), black);
+  g.fill(both((x, y, z) => max(abs(y - 8 - (z + 1) * 0.12) - 0.9, abs(x - 4.4) - 1.8, abs(z) - 3.6)), dragon);
+  g.fill(both(bend(curve([[3.4, 8, -4], [6.4, 11.6, -9], [5.4, 14.6, -15]]), 2, 0.5)), horn);
+  g.fill(both(bend([[5.4, 3, -6], [9.6, 3.6, -10.6]], 1.6, 0.4)), horn);
+  for (let i = 0; i < 4; i++) g.fill(gem([0, 8.6 - i * 0.2, -i * 3], [0, 12.6 - i * 0.3, -i * 3 - 3], 1.2, 0.2), hide);
+});
+// its lower jaw; the hinge is in the middle of the grid
+prop('DRAGON_JAW', { n: 32 }, g => {
+  g.fill((x, y, z) => max(hypot(x / 4.6, (z - 5) / 9.6) - 1, abs(y + 1.4) - 1.4), hide);
+  g.fill((x, y, z) => max(hypot(x / 3, (z - 5) / 7.4) - 1, abs(y - 0.2) - 0.9), mat(0xE0407A, { hi: 0xFFB0CC }));
+  g.fill(both((x, y, z) => { const k = frac(z * 0.34 + 0.5) - 0.5; return max(abs(x - 3.4 + max(0, z - 7) * 0.24) - 0.8, z - 12.4, 1 - z, -y - 0.6, y - 3 + 6 * abs(k)); }), bone);
+  g.fill(both(gem([2.6, -2, 0], [4, -6, -2], 1.2, 0.2)), horn);
+});
+// a piece of its neck, along z
+prop('DRAGON_NECK', { n: 18 }, g => {
+  g.fill((x, y, z) => hypot(x, y) - 5.6 - 0.8 * sin(z * 0.7), (x, y) => (y < -2.6 ? hide : dragon), (x, y, z) => (frac(z * 0.22) < 0.24 ? -0.25 : 0));
+  g.fill((x, y, z) => max(abs(x) - 0.9, 4.6 - y, y - 9 + 1.6 * abs(((z + 9) % 6) - 3)), hide);
+});
+// the whole dragon, on its way toward +z; its wings beat
+prop('DRAGON', { n: 40, frames: 6, time: 3 }, (g, t) => {
+  const up = sin(TAU * t), skin = mat(0x8E2FB0, { lo: 0x3A0E4E, hi: 0xF0A6FF });
+  g.fill(bend(curve([[0, 1.4 * sin(TAU * t + 2), -19], [0, 0.8 * sin(TAU * t + 1), -12], [0, 0, -5], [0, 0.4, 2], [0, 2.4, 8], [0, 3, 12]]), 0.9, 2.2), dragon);
+  g.fill(ell(0, 0, -1, 3.4, 3, 7), dragon, (x, y, z) => (frac(z * 0.3) < 0.24 ? -0.2 : 0));
+  g.fill(ell(0, -1.2, -1, 2.4, 2.4, 5.6), hide);
+  g.fill((x, y, z) => { const k = (abs(x) - 2) / 17.6, lift = up * 8.4 * k * (1.2 - 0.5 * k) + 1.4 * sin(k * PI); return k < 0 || k > 1 ? 1 : max(abs(y - 1.4 - lift) - 0.7, z - 4.6 + 3.4 * k * k, -7.6 + 5.4 * k * k + 2.4 * abs(sin(k * PI * 2.5)) - z); }, (x, y, z) => { const k = (abs(x) - 2) / 17.6; return z > 3 - 3.4 * k * k || abs(frac(k * 2.5) - 0.5) > 0.44 ? dragon : skin; });
+  g.fill(any(ell(0, 3.6, 14, 2.4, 2, 3.4), ell(0, 3, 17, 1.7, 1.2, 2.6)), dragon);
+  g.fill(both(ball(1.8, 4.4, 14.8, 0.8)), flash);
+  g.fill(both(bend([[1.2, 5, 12.6], [2.4, 6.6, 9.6]], 0.8, 0.4)), horn);
+  g.fill(both(bend([[2, -1.6, 2], [3, -4, 1], [2.6, -4.6, -1.4]], 1, 0.6)), dragon);
+  g.fill(both(gem([0.4, 0, -18], [3.4, 0, -20], 1.1, 0.2)), hide);
+  for (let i = 0; i < 8; i++) g.fill(gem([0, 2, -8 + i * 2.6], [0, 5 - abs(i - 4) * 0.2, -9.6 + i * 2.6], 0.8, 0.2), hide);
+});
+
+// ================================================================== Reaper
+
+// a scythe: its handle stands upright, its blade reaches toward -x
+prop('SCYTHE', { n: 32 }, g => {
+  g.fill(bend(curve([[2.4, -15.6, 0], [3.6, -5, 0], [2.4, 5, 0], [4, 14, 0]]), 1.05), darkwood);
+  g.fill(any(ring([3, -4, 0], [0, 1, 0], 1, 0.7), ring([2.6, 4, 0], [0, 1, 0], 1, 0.7), ball(3.9, 13.4, 0, 2.1)), iron);
+  g.fill((x, y, z) => { const r = hypot(x - 1.4, y + 3.4), q = hypot(x + 0.4, y + 6.6); return max(r - 18, 17.6 - q, x - 4.4, 0.6 - y, abs(z) - 0.4 - 1.1 * clamp((18 - r) / 4, 0, 1)); }, mat(0xB8C6CF, { lo: 0x4A5860, hi: 0xFFFFFF, gloss: 1 }));
+  g.tint((x, y, z) => { const q = hypot(x + 0.4, y + 6.6); return max(q - 18.8, x - 3); }, mat(0x4DD0E1, { glow: 1, hi: 0xFFFFFF }));
+});
+// a candle on a skull, without its flame; abilities make it shorter
+prop('CANDLE', { n: 20 }, g => {
+  const wax = mat(0xEDE3CC, { lo: 0x9E8F6C, hi: 0xFFFFFF });
+  g.fill((x, y, z) => max(hypot(x, z) - 3.4 - 0.7 * smooth(4, -8, y), y - 8, -9.6 - y), wax);
+  for (let i = 0; i < 7; i++) { const a = i / 7 * TAU, l = 3 + 7 * hash(i, 1, 1, 261); g.fill(rod([cos(a) * 3.3, 8, sin(a) * 3.3], [cos(a) * 3.7, 8 - l, sin(a) * 3.7], 0.75, 1.1), wax); }
+  g.fill(disc([0, -9.2, 0], [0, 1, 0], 0, 7, 0.8), darkiron);
+  g.fill(rod([0, 7, 0], [0, 9.8, 0], 0.5), black);
+});
+
+// ================================================================== Fenrir
+
+// a wolf that runs toward +z
+prop('WOLF', { n: 28, frames: 6, time: 2 }, (g, t) => {
+  const fur = mat(0x6E788C, { lo: 0x20242E, hi: 0xD2DAEA }), dark = mat(0x343A47, { lo: 0x101318, hi: 0x6E788C }), eye = mat(0xFF2A2A, { glow: 1, hi: 0xFFC0C0 }), bob = 0.7 * sin(TAU * t * 2);
+  const hair = (x, y, z) => 0.5 * (noise(x * 0.8, y * 0.8, z * 0.5, 271) - 0.5);
+  g.fill(any(ell(0, 0.6 + bob, -2, 3.3, 3.5, 7.4), ell(0, 1.6 + bob, 3.6, 3.8, 4, 4.4)), (x, y) => (y > 2.6 + bob ? dark : fur), hair);
+  g.fill(bend(curve([[0, 3 + bob, 5], [0, 5.4 + bob, 8]]), 3, 2.4), fur, hair);
+  g.fill(any(ell(0, 6.4 + bob, 9, 2.7, 2.5, 3), ell(0, 5.6 + bob, 12, 1.6, 1.4, 2.4)), fur);
+  g.fill(ball(0, 6.2 + bob, 13.9, 0.7), black);
+  g.fill(both(gem([1.6, 8 + bob, 7.6], [2.4, 11.6 + bob, 6.6], 1.2, 0.2)), dark);
+  g.fill(both(ball(1.6, 7.2 + bob, 11, 0.7)), eye);
+  g.fill(all(ell(0, 4.6 + bob, 12, 1.5, 0.8, 2.2), (x, y) => y - 4.6 - bob), bone);
+  g.fill(bend(curve([[0, 2 + bob, -8], [0, 4 + 1.4 * sin(TAU * t), -11], [0, 3 + 2.6 * sin(TAU * t), -13.6]]), 2, 0.8), dark, hair);
+  // two legs of every pair go forward while the others go back
+  for (const [x, z, shift] of [[2, 5, 0], [-2, 5, 0.12], [2.1, -7, 0.5], [-2.1, -7, 0.62]]) { const a = sin(TAU * (t + shift)), lift = max(0, cos(TAU * (t + shift))); g.fill(bend([[x, 0 + bob, z], [x, -5 + lift * 1.6, z + a * 3.4 - 0.6], [x, -11.6 + lift * 3.8, z + a * 6]], 1.7, 1), fur); }
+});
+
+// ================================================================== Djinn
+
+const smoke = mat(0x6A34B8, { lo: 0x26104A, hi: 0xC9A0FF }), pale = mat(0x9B6BE6, { lo: 0x45208A, hi: 0xEBD9FF });
+// a fist made of smoke; it hits toward +z
+prop('FIST', { n: 28 }, g => {
+  g.fill((x, y, z) => { const a = max(abs(x) - 5.6, 0), b = max(abs(y) - 4.6, 0), c = max(abs(z - 3) - 3.6, 0); return hypot(a, b, c) - 2.4; }, pale);
+  for (let i = 0; i < 4; i++) { const x = -5.7 + i * 3.8; g.fill(any(ell(x, 3.4, 8.6, 1.9, 2.6, 2.6), ell(x, -0.8, 9.4, 1.8, 2.4, 1.9), ell(x, -4, 7, 1.7, 1.9, 2.4)), pale, (X, Y) => (abs(X - x) > 1.5 ? -0.3 : 0)); }
+  g.fill(bend(curve([[8, -3, 2], [8.4, -4.4, 6], [3, -5.6, 9]]), 2.1, 1.7), pale);
+  g.fill((x, y, z) => max(hypot(x * 0.92, y) - 6.4, abs(z + 4.4) - 1.9), gold);
+  for (let i = 0; i < 6; i++) { const a = i / 6 * TAU; g.fill(ball(cos(a) * 6.9, sin(a) * 6.4, -4.4, 1.1), mat(0x2EF2E2, { glow: 0.8 })); }
+  g.fill((x, y, z) => max(hypot(x, y) - 4.6 - 1.6 * noise(x * 0.5, y * 0.5, z * 0.4, 281) + 0.24 * (-6 - z), z + 6, -13.6 - z), smoke, rough(0.4, 282));
+});
+// the lamp he lives in
+prop('LAMP', { n: 26 }, g => {
+  g.fill(any(ell(0, -1.6, 0, 5, 4, 7), disc([0, -7.4, 0], [0, 1, 0], 0, 4.4, 1), rod([0, -7, 0], [0, -4, 0], 2.4, 1.6)), gold, (x, y, z) => (abs(y + 1.4) < 0.7 ? -0.3 : 0));
+  g.fill(bend(curve([[0, -1.6, 5.6], [0, -0.4, 9], [0, 3, 11.6]]), 2, 1.1), gold);
+  g.fill(bend(curve([[0, 0.6, -6], [0, 3.4, -9.4], [0, -0.4, -11.4], [0, -4, -7]]), 0.9), gold);
+  g.fill(any(ell(0, 2.4, 0, 3, 1.6, 3.6), ball(0, 4.8, 0, 1.3)), darkgold);
+  g.fill(both(ball(4.4, -1.4, 1.4, 1.3)), mat(0x2EF2E2, { glow: 0.8, hi: 0xFFFFFF }));
+});
+// a double made of smoke, as big as a player
+prop('SMOKE_MAN', { n: 32, frames: 4, time: 2 }, (g, t) => {
+  person(g, (x, y, z) => (noise(x * 0.24, y * 0.24 - 4 * t, z * 0.24, 291, 4) > 0.5 ? pale : smoke), (x, y, z) => 0.4 * (noise(x * 0.5, y * 0.5 - 4 * t, z * 0.5, 292, 4) - 0.5));
+  g.tint((x, y, z) => max(abs(abs(x) - 2) - 0.9, abs(y - 12.2) - 0.7, 3 - z), mat(0x2EF2E2, { glow: 1, hi: 0xFFFFFF }));
+});
+// the worm of the dunes: it stands in the sand, its mouth opens and closes
+prop('WORM', { n: 36, frames: 6, time: 2 }, (g, t) => {
+  const skin = mat(0xC79A5A, { lo: 0x5C3E18, hi: 0xF6DCA8 }), dark = mat(0x8A6230, { lo: 0x3A240C, hi: 0xC79A5A }), open = 0.35 + 0.65 * wave(t), at = y => 1.4 * sin((y + 18) * 0.12 + TAU * t);
+  const r = y => 7.2 + 0.9 * abs(sin(y * 0.42)) + (y > 6 ? (y - 6) * 0.42 * open : 0);
+  g.fill((x, y, z) => max(hypot(x - at(y), z) - r(y), y - 16.4), (x, y) => (abs(sin(y * 0.42)) < 0.26 ? dark : skin), rough(0.35, 301));
+  g.cut((x, y, z) => max(hypot(x - at(y), z) - (2 + 4.4 * open + (y - 8) * 0.34 * open), 6 - y));
+  g.fill((x, y, z) => max(hypot(x - at(7), z) - 6, abs(y - 6) - 1), mat(0x7A1226, { lo: 0x2A040C, hi: 0xD0405A }));
+  for (let k = 0; k < 3; k++) for (let i = 0; i < 12; i++) { const a = (i + k * 0.5) / 12 * TAU, y = 9.4 + k * 2.6, R = r(y) - 1.2; g.fill(gem([at(y) + cos(a) * R, y, sin(a) * R], [at(y) + cos(a) * (R - 3.4), y + 1.6, sin(a) * (R - 3.4)], 0.95, 0.1), bone); }
+});
+
+Object.assign(root.MythicOrbs, { props: Object.keys(root.MythicOrbs.PROPS) });
+
+})(window);
+</script>
+
+<script id="icons">
+/*
+ * MythicPowers' icons for the 36 ability types and the menu buttons (2.1.0).
+ *
+ * Every icon is a symbol made of flat shapes on a field 16 wide and 16 high, measured from its middle: x to the right, y
+ * up. Its parts are painted one over the other in one of three tones: 1 = the colour of whatever the icon belongs to,
+ * 2 = nearly white, 3 = that colour, dark. Tone 0 takes away what was painted there.
+ *
+ * iconLayers() makes the three pictures an icon in a menu is put together from: a rounded tile, everything that takes
+ * the power's colour (the game does that by itself: it is drawn in greys) and the white parts on top. glyph() makes the
+ * bare symbol, 16 by 16, for text.
+ */
+'use strict';
+(function (root) {
+
+const { clamp, rgb } = root.MythicOrbs;
+const { sin, cos, abs, hypot, max, min, round, floor, PI } = Math;
+const rad = a => a * PI / 180;
+
+// ------------------------------------------------------------------ flat shapes: a number below 0 means inside
+
+const spot = (cx, cy, r) => (x, y) => hypot(x - cx, y - cy) - r;
+const oval = (cx, cy, rx, ry) => (x, y) => (hypot((x - cx) / rx, (y - cy) / ry) - 1) * min(rx, ry);
+const hoop = (cx, cy, R, w) => (x, y) => abs(hypot(x - cx, y - cy) - R) - w / 2;
+const slab = (x0, y0, x1, y1) => (x, y) => max(x0 - x, x - x1, y0 - y, y - y1);
+/** A box with round corners around (cx, cy): w and h from its middle to its sides. */
+const pill = (cx, cy, w, h, r) => (x, y) => {
+  const qx = abs(x - cx) - w + r, qy = abs(y - cy) - h + r;
+  return hypot(max(qx, 0), max(qy, 0)) + min(max(qx, qy), 0) - r;
+};
+/** A line with round ends, w0 wide where it starts and w1 where it ends. */
+const line = (x0, y0, x1, y1, w0, w1 = w0) => {
+  const dx = x1 - x0, dy = y1 - y0, l2 = dx * dx + dy * dy || 1;
+  return (x, y) => {
+    const k = clamp(((x - x0) * dx + (y - y0) * dy) / l2, 0, 1);
+    return hypot(x - x0 - dx * k, y - y0 - dy * k) - (w0 + (w1 - w0) * k) / 2;
+  };
+};
+/** A slash: pointed at both ends, w wide in the middle. */
+const slash = (x0, y0, x1, y1, w) => {
+  const dx = x1 - x0, dy = y1 - y0, l2 = dx * dx + dy * dy;
+  return (x, y) => {
+    const k = ((x - x0) * dx + (y - y0) * dy) / l2;
+    return k < 0 || k > 1 ? 1 : hypot(x - x0 - dx * k, y - y0 - dy * k) - w / 2 * sin(PI * k);
+  };
+};
+const path = (points, w0, w1 = w0) => {
+  const n = points.length - 1, parts = [];
+  for (let i = 0; i < n; i++) parts.push(line(...points[i], ...points[i + 1], w0 + (w1 - w0) * i / n, w0 + (w1 - w0) * (i + 1) / n));
+  return some(...parts);
+};
+const poly = (...pts) => (x, y) => {
+  let d = Infinity, inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [ax, ay] = pts[i], [bx, by] = pts[j], dx = bx - ax, dy = by - ay;
+    const k = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+    d = min(d, hypot(x - ax - dx * k, y - ay - dy * k));
+    if (ay > y !== by > y && x < (bx - ax) * (y - ay) / (by - ay) + ax) inside = !inside;
+  }
+  return inside ? -d : d;
+};
+/** A piece of a ring, from one angle to another (0 = right, 90 = up). */
+const arc = (cx, cy, R, w, from, to) => (x, y) => {
+  let a = Math.atan2(y - cy, x - cx) * 180 / PI;
+  while (a < from) a += 360;
+  return a > to ? 1 : abs(hypot(x - cx, y - cy) - R) - w / 2;
+};
+/** A star with n points: R out, r in between, turned by a. */
+const star = (cx, cy, n, R, r, a = 90) => poly(...Array.from({ length: n * 2 }, (_, i) => {
+  const q = rad(a + i * 180 / n), l = i % 2 ? r : R;
+  return [cx + cos(q) * l, cy + sin(q) * l];
+}));
+const some = (...s) => (x, y) => min(...s.map(f => f(x, y)));
+const each = (...s) => (x, y) => max(...s.map(f => f(x, y)));
+const minus = (a, ...b) => (x, y) => max(a(x, y), ...b.map(f => -f(x, y)));
+const grown = (k, s) => (x, y) => s(x, y) - k;
+/** The same on the left as on the right. */
+const twin = s => (x, y) => s(abs(x), y);
+const at = (dx, dy, s) => (x, y) => s(x - dx, y - dy);
+/** Turned by a degrees (to the left) around a point. */
+const spin = (a, s, cx = 0, cy = 0) => { const c = cos(rad(a)), k = sin(rad(a)); return (x, y) => { x -= cx; y -= cy; return s(x * c + y * k + cx, y * c - x * k + cy); }; };
+
+// ------------------------------------------------------------------ the icons
+
+/** Every icon: id (the type's constant in Archetype.java, or the button's in Heads.java) -> its name and its parts. */
+const ICONS = {};
+const ability = (id, name, ...parts) => { ICONS[id] = { id, name, kind: 'ability', colour: 0xC9A2FF, parts }; };
+const menu = (id, name, colour, ...parts) => { ICONS[id] = { id, name, kind: 'menu', colour, parts }; };
+
+// ---- Void
+ability('EREBUS_1', 'Maw of Nothing',
+  [3, oval(0, 0, 7.2, 5.4)], [0, oval(0, 0, 5, 3.4)],
+  [2, some(...[-5, -2.5, 0, 2.5, 5].map(x => poly([x - 1.5, 5.6 - abs(x) * 0.22], [x + 1.5, 5.6 - abs(x) * 0.22], [x, 0.4])))],
+  [1, some(...[-3.8, -1.3, 1.3, 3.8].map(x => poly([x - 1.5, -5.6 + abs(x) * 0.22], [x + 1.5, -5.6 + abs(x) * 0.22], [x, -0.6])))]);
+ability('EREBUS_2', 'Between Worlds',
+  [3, poly([0, 7.6], [3.4, 3], [2.4, 0], [3.8, -3.4], [0, -7.6], [-3.4, -3], [-2.4, 0], [-3.8, 3.4])],
+  [1, poly([0, 6], [2, 2.8], [1.2, 0], [2.4, -3], [0, -6], [-2, -2.8], [-1.2, 0], [-2.4, 3])], [0, line(0.2, 3.4, -0.2, -3.4, 1.1)],
+  [2, some(star(5.8, 4.8, 4, 1.8, 0.6), star(-5.8, -4.8, 4, 1.8, 0.6))]);
+ability('EREBUS_3', 'The Black Moon',
+  [1, spin(16, oval(0, 0, 7.9, 3))], [0, spin(16, oval(0, 0, 6, 1.7))], [3, spot(0, 0, 4.9)], [0, spot(0, 0, 4.2)],
+  [2, spin(16, (x, y) => max(oval(0, 0, 7.9, 3)(x, y), -oval(0, 0.5, 6.4, 1.7)(x, y), y + 0.2))], [2, some(star(5.4, 5.8, 4, 1.8, 0.6), star(-5.6, -6, 4, 1.8, 0.6))]);
+// ---- Starfall
+ability('STARFALL_1', 'Constellation',
+  [3, path([[-6, 4.6], [-1.4, 6], [1.4, 0.4], [6, 1.6], [3.4, -5.6], [-3.8, -4]], 0.9)],
+  [2, some(star(-6, 4.6, 4, 2.2, 0.8), star(6, 1.6, 4, 2.2, 0.8), star(-3.8, -4, 4, 2.4, 0.9))], [1, some(star(-1.4, 6, 4, 1.8, 0.7), star(1.4, 0.4, 4, 2.6, 0.9), star(3.4, -5.6, 4, 2, 0.7))]);
+ability('STARFALL_2', 'Morningstar',
+  [3, some(...[0, 1, 2, 3].map(i => hoop(-6.4 + i * 2, -6.4 + i * 2, 1.3, 0.8)))], [1, star(3, 3, 8, 5, 3)], [2, star(3, 3, 4, 2.9, 1.1)]);
+ability('STARFALL_3', 'Zodiac',
+  [1, hoop(0, 0, 6.6, 1)], [3, hoop(0, 0, 3.4, 0.7)], [2, some(...Array.from({ length: 12 }, (_, i) => spot(cos(i * PI / 6) * 6.6, sin(i * PI / 6) * 6.6, i % 3 ? 0.85 : 1.5)))], [2, star(0, 0, 5, 2.6, 1.1)]);
+// ---- Cipher
+ability('CIPHER_1', 'Save Point',
+  [1, minus(slab(-6.4, -6.4, 6.4, 6.4), poly([3.8, 6.6], [6.6, 6.6], [6.6, 3.8]))], [2, slab(-3, 1.4, 2.6, 6.4)], [3, slab(0.4, 2.4, 1.8, 5.6)], [3, slab(-4.6, -6.4, 4.6, -0.6)], [2, some(slab(-3.2, -2.6, 3.2, -1.8), slab(-3.2, -4.6, 1.4, -3.8))]);
+ability('CIPHER_2', 'Cut and Paste',
+  [2, some(line(-3.4, -2.8, 5.8, 6.8, 1.9, 0.9), line(3.4, -2.8, -5.8, 6.8, 1.9, 0.9))], [1, some(hoop(-4, -4.6, 2.2, 1.5), hoop(4, -4.6, 2.2, 1.5))], [3, spot(0, 0.8, 1.1)]);
+ability('CIPHER_3', 'Format',
+  [1, some(path([[-6.6, -3.4], [-6.6, 4], [0, 7], [6.6, 4], [6.6, -3.4], [0, -6.8], [-6.6, -3.4]], 1.2), path([[-6.6, 4], [0, 0.8], [6.6, 4]], 1), line(0, 0.8, 0, -6.8, 1))],
+  [2, some(line(-7.4, -1.6, 0, -4.4, 1.1), line(0, -4.4, 7.4, -1.6, 1.1))]);
+// ---- Seraph
+ability('SERAPH_1', 'Dawn\'s Edge',
+  [3, each(spot(0, -6, 12.6), poly([0, -6], [-13, 3], [-6, 13], [3, 13]))], [1, line(0, -6, 5.6, 6, 1.2, 3)], [2, line(0, -6, 6, 6.8, 0.6, 1.3)], [1, each(spot(0, -6.4, 3.6), slab(-9, -6.4, 9, 9))], [2, each(spot(0, -6.4, 1.9), slab(-9, -6.4, 9, 9))]);
+ability('SERAPH_2', 'Halo',
+  [1, oval(0, 4.4, 6.8, 2.7)], [0, oval(0, 4.4, 4.6, 1.2)], [2, arc(0, 4.4, 0, 0, 0, 1)], [2, spot(0, -0.8, 2.3)], [3, each(spot(0, -8.2, 5.8), slab(-7, -7.2, 7, 0))], [2, line(-5.4, 3.2, -2, 2.2, 0.8)]);
+ability('SERAPH_3', 'Six Wings',
+  ...[[6.6, 1, 6.9], [0.8, 3, 7.2], [-4.6, 1, 5.4]].map(([y, tone, x]) => [tone, twin(poly([0.8, y * 0.3 + 1], [x, y], [x - 1.8, y - 2.4], [x - 3.4, y - 3], [0.8, y * 0.3 - 1.6]))]), [2, some(line(0, 4.4, 0, -4.4, 2.4, 1), spot(0, 6.2, 1.5))]);
+// ---- Nightfall
+ability('NIGHTFALL_1', 'Closing Moons',
+  [1, minus(spot(-2.4, 0, 5.4), spot(0.2, 0, 4.8))], [2, minus(spot(2.4, 0, 5.4), spot(-0.2, 0, 4.8))], [3, some(line(-1.6, 1.8, 1.6, -1.8, 0.9), line(-1.6, -1.8, 1.6, 1.8, 0.9))]);
+ability('NIGHTFALL_2', 'Shadow Nail',
+  [3, oval(0, -5.6, 7, 1.8)], [1, line(0, 5, 0, -5.6, 2.6, 0.6)], [2, line(-0.5, 4.6, -0.2, -2, 0.7, 0.4)], [1, pill(0, 5.8, 3.8, 1.3, 0.9)], [2, slab(-2.8, 6, 2, 6.6)]);
+ability('NIGHTFALL_3', 'Crimson Hunt',
+  [1, minus(spot(-1, 1, 6.2), spot(2.4, 2.4, 5.2))], [2, slash(-6.6, -6.6, 6.8, 2.6, 1.7)], [2, slash(-2.6, -7.4, 7.4, -1.6, 1.3)], [3, slash(-7.4, -3.4, 4, 5, 1.1)]);
+// ---- Wraith
+ability('WRAITH_1', 'Restless Soul',
+  [1, some(spot(0.4, 2.2, 4.8), poly([-4.4, 2.2], [5.2, 2.2], [5.4, -6.6], [3.4, -4.4], [1.4, -7], [-0.8, -4.6], [-3, -7.2], [-5.4, -4]))], [0, some(oval(-1.4, 2.4, 1.1, 1.6), oval(2.4, 2.4, 1.1, 1.6), oval(0.5, -1.2, 0.9, 1.3))]);
+ability('WRAITH_2', 'Behind You',
+  [3, some(spot(-3.4, 4.2, 2.6), each(spot(-3.4, -5.6, 6), slab(-9, -7.4, 3, 1)))], [2, poly([7.4, 6.4], [1.4, 1.8], [3, -0.2])], [1, line(0.4, 3.2, 4.4, -1.8, 1.4)], [1, line(2.2, 0.8, -1, -2, 1.5)]);
+ability('WRAITH_3', 'Funeral March',
+  ...[-4.6, 0, 4.6].map((x, i) => [i === 1 ? 1 : 3, some(spot(x, 3, 2.3), poly([x - 2.3, 3], [x + 2.3, 3], [x + 2.5, -6.4], [x + 0.8, -5], [x - 0.8, -6.8], [x - 2.5, -5.4]))]), [2, some(...[-4.6, 0, 4.6].flatMap(x => [spot(x - 0.8, 3, 0.62), spot(x + 0.8, 3, 0.62)]))]);
+// ---- Eclipse
+ability('UMBRA_1', 'Six Suns',
+  [3, hoop(0, 0, 5.1, 0.8)], [1, some(...Array.from({ length: 6 }, (_, i) => star(cos(i * PI / 3 + 0.52) * 5.2, sin(i * PI / 3 + 0.52) * 5.2, 8, 2.8, 1.8)))],
+  [2, some(...Array.from({ length: 6 }, (_, i) => spot(cos(i * PI / 3 + 0.52) * 5.2, sin(i * PI / 3 + 0.52) * 5.2, 1.15)))], [2, star(0, 0, 8, 2.9, 1.3)]);
+ability('UMBRA_2', 'Ring of Fire',
+  [1, some(...Array.from({ length: 10 }, (_, i) => { const a = i * PI / 5, c = cos(a), s = sin(a); return poly([c * 4.4 - s * 1.7, s * 4.4 + c * 1.7], [c * 7.6, s * 7.6], [c * 4.4 + s * 1.7, s * 4.4 - c * 1.7]); }), hoop(0, 0, 4.4, 1.6))],
+  [2, hoop(0, 0, 3.8, 0.8)], [0, spot(0, 0, 3.1)], [2, some(...[45, 135, 225, 315].map(a => spin(a, poly([2.4, 0.9], [0.9, 0], [2.4, -0.9]))))]);
+ability('UMBRA_3', 'Totality',
+  [1, star(0, 0, 12, 7.8, 5.4)], [2, spot(0, 0, 5.1)], [0, spot(-0.5, 0.4, 4.3)], [3, spot(-0.5, 0.4, 3.7)], [2, star(3.4, 3.4, 4, 3, 0.8)]);
+// ---- Pandora
+ability('PANDORA_1', 'Loaded Dice',
+  [1, spin(14, pill(0, 0, 5.6, 5.6, 1.6))], [2, some(...[[-2.8, 2.8], [2.8, 2.8], [0, 0], [-2.8, -2.8], [2.8, -2.8]].map(([x, y]) => spin(14, spot(x, y, 1.25))))], [3, some(arc(0, -4, 7.6, 0.9, 205, 245), arc(0, -4, 7.6, 0.9, 295, 335))]);
+ability('PANDORA_2', 'Jack-in-the-Box',
+  [1, slab(-5.6, -7.2, 5.6, -1.6)], [3, slab(-6.4, -2.6, 6.4, -1.2)], [2, star(0, -4.8, 4, 2, 0.8)], [3, path([[-1.6, -1], [1.6, 0], [-1.6, 1], [1.6, 2]], 0.9)], [2, spot(0, 4, 2.4)], [1, some(poly([-2.4, 4.6], [-6, 7.4], [-0.6, 6.6]), poly([2.4, 4.6], [6, 7.4], [0.6, 6.6]))], [0, some(spot(-0.9, 4.2, 0.5), spot(0.9, 4.2, 0.5))]);
+ability('PANDORA_3', 'All Evils',
+  [3, slab(-6.4, -7, 6.4, -1.4)], [1, some(slab(-7, -2.4, 7, -0.8), slab(-1.2, -4.6, 1.2, -1.4))], [1, spin(24, slab(-6.4, 0.6, 6.4, 3), -6.4, 0)], [2, some(spot(3.4, 1.4, 1.6), spot(0.6, 3.4, 1.1), spot(5.8, 4.4, 1.2))]);
+// ---- Ember
+ability('EMBER_1', 'Sticky Ember',
+  [1, star(0, -0.6, 9, 6.4, 5)], [3, spot(0, -0.6, 3.9)], [2, some(path([[-2.4, 1.4], [0, 0], [1.2, -2.6]], 1), line(0, 0, 2.4, 1.4, 0.9))], [2, star(4.8, 5.4, 4, 2.4, 0.7)]);
+ability('EMBER_2', 'Trail of Fire',
+  ...[[-4.4, -4.8, 3], [-0.4, -0.2, 1], [3.8, 4.4, 1]].map(([x, y, tone]) => [tone, some(oval(x, y, 1.6, 2.3), poly([x - 1.6, y], [x + 1.6, y], [x + 0.4, y + 3.4], [x - 0.3, y + 1.8], [x - 1, y + 3]))]), [2, some(spot(3.8, 3.9, 0.9), spot(-0.4, -0.7, 0.8))]);
+ability('EMBER_3', 'Volcano',
+  [3, poly([-7.6, -6.8], [-2.4, 1.6], [2.4, 1.6], [7.6, -6.8])], [1, poly([-2.4, 1.6], [2.4, 1.6], [1.4, -1.6], [2.6, -5], [0.4, -3], [-1.4, -6.2], [-0.8, -1.4])], [1, some(line(0, 2, 0, 6, 2.2, 1), line(-0.6, 2, -3.8, 5, 1.4, 0.8), line(0.6, 2, 3.8, 5, 1.4, 0.8))], [2, some(spot(0, 6.6, 1.2), spot(-4.6, 5, 1.1), spot(4.6, 5, 1.1), spot(6.6, 1.6, 0.9))]);
+// ---- Glacier
+ability('GLACIER_1', 'Snowball',
+  [1, spot(1.6, 0.4, 5.6)], [2, some(spot(0.2, 2.2, 2.4), spot(3.8, -1.4, 1))], [3, some(line(-7.6, -6.4, 3, -6.4, 1), line(-7.4, 2, -5.2, 2, 0.8), line(-7.6, -1.6, -5, -1.6, 0.8))]);
+ability('GLACIER_2', 'Black Ice',
+  [3, oval(0, -4.6, 7.4, 2.6)], [1, some(poly([-5.6, -4.4], [-4, 2.6], [-2.4, -4.8]), poly([2.4, -4.8], [4.4, 3.4], [5.8, -4.2]))], [1, poly([-2.2, -5], [0, 7.4], [2.2, -5])], [2, poly([-1.2, -4.6], [0, 6.8], [0, -4.6])]);
+ability('GLACIER_3', 'Snow Globe',
+  [1, spot(0, 1.4, 6)], [0, spot(0, 1.4, 4.9)], [3, slab(-5.4, -7.2, 5.4, -4.4)], [2, poly([-3.4, -0.6], [0, 2.4], [3.4, -0.6])], [1, slab(-2.4, -3.4, 2.4, -0.6)], [2, some(spot(-2.6, 3.8, 0.7), spot(2.4, 4, 0.7), spot(0.2, 5, 0.6), spot(3.6, 1.8, 0.6), spot(-3.8, 1.4, 0.6))], [2, spot(-3, 4.6, 0.6)]);
+// ---- Vampire
+ability('VAMPIRE_1', 'Swarm of Bats',
+  ...[[0, 1.6, 1, 1], [-4.2, -4.6, 0.6, 3], [4.6, -4, 0.62, 3]].map(([x, y, k, tone]) => [tone, some(oval(x, y, 1.3 * k, 2 * k), ...[1, -1].map(s => poly([x, y + 1 * k], [x + s * 3 * k, y + 3.6 * k], [x + s * 7.2 * k, y + 2.6 * k], [x + s * 6 * k, y - 1.4 * k], [x + s * 4.2 * k, y + 0.2 * k], [x + s * 2.6 * k, y - 1.8 * k], [x + s * 1 * k, y - 0.6 * k])))]), [2, some(spot(-0.6, 2.6, 0.5), spot(0.6, 2.6, 0.5))]);
+ability('VAMPIRE_2', 'Buried Alive',
+  [1, poly([-2.6, 7.4], [2.6, 7.4], [5.2, 3.2], [2.8, -7.4], [-2.8, -7.4], [-5.2, 3.2])], [3, poly([-1.8, 6], [1.8, 6], [3.8, 2.9], [1.8, -6], [-1.8, -6], [-3.8, 2.9])], [2, some(slab(-0.8, -4.4, 0.8, 4.8), slab(-2.4, 1.4, 2.4, 2.9))]);
+ability('VAMPIRE_3', 'Blood Chalice',
+  [1, each(oval(0, 5, 5.8, 8), slab(-7, -9, 7, 5))], [2, oval(0, 5, 5.6, 1.4)], [3, oval(0, 5, 4.4, 0.8)], [1, some(slab(-0.9, -5.4, 0.9, -2), oval(0, -6.4, 4.4, 1.1))], [2, path([[-3.8, 3], [-3.4, 0.6], [-2.2, -1.2]], 0.8)]);
+// ---- Tremor
+ability('TREMOR_1', 'Boulder Belt',
+  [3, hoop(0, 0, 5.4, 0.8)], [2, spot(0, 0, 1.8)], ...[45, 135, 225, 315].map((a, i) => [1, spin(a, some(pill(5.4, 0, 2.2, 2, 1)))]), [2, some(...[45, 135, 225, 315].map(a => spot(cos(rad(a)) * 5.4 - 0.5, sin(rad(a)) * 5.4 + 0.7, 0.75)))]);
+ability('TREMOR_2', 'Catapult',
+  [1, slab(-3.2, -7.4, 3.2, 1.4)], [2, slab(-4, 0.4, 4, 2)], [3, some(slab(-1.9, -2.4, -0.8, -1.2), slab(0.8, -2.4, 1.9, -1.2), slab(-1.6, -5.2, 1.6, -4.2))], [2, poly([-3, 4.4], [0, 7.6], [3, 4.4], [1.1, 4.4], [1.1, 3], [-1.1, 3], [-1.1, 4.4])], [3, some(slab(-7.4, -7.4, -4.4, -5.8), slab(4.4, -7.4, 7.4, -5.8))]);
+ability('TREMOR_3', 'Earthquake',
+  [1, slab(-7.4, -4.4, 7.4, 1.6)], [0, path([[-1, 2], [1, -0.2], [-1.4, -2], [0.6, -5]], 1.5)], [0, path([[1, -0.2], [4.4, -1.4], [5.4, -5]], 0.9)], [3, some(poly([-6.6, 1.6], [-5, 5.6], [-2.6, 1.6]), poly([2.4, 1.6], [4.6, 6.8], [6.8, 1.6]))], [2, some(path([[-7, -6.4], [-4.4, -5.6], [-1.8, -6.8], [0.8, -5.6], [3.4, -6.8], [6, -5.8]], 0.9))]);
+// ---- Zephyr
+ability('ZEPHYR_1', 'Skybound',
+  [2, poly([-4.4, 2], [0, 7.6], [4.4, 2], [1.7, 2], [1.7, -1.4], [-1.7, -1.4], [-1.7, 2])], [1, some(spot(-4, -4.4, 2.3), spot(0, -3.8, 2.8), spot(4, -4.4, 2.3), slab(-4, -6.7, 4, -4.4))], [3, some(line(-6, 1, -6, -1, 0.9), line(6, 1, 6, -1, 0.9))]);
+ability('ZEPHYR_2', 'Deep Breath',
+  [1, some(spot(-4.6, 0.6, 2.9), spot(-6, -1.4, 2), spot(-3.6, -2, 2.2))], [0, spot(-3.8, 1.2, 0.6)], [2, some(path([[-0.6, 2.4], [4.6, 3.4], [6.2, 5.4], [4.4, 6.6]], 1.3), path([[-0.4, -0.2], [7, 0]], 1.4), path([[-0.6, -2.8], [4.6, -3.6], [6.4, -5.4], [4.6, -6.6]], 1.3))]);
+ability('ZEPHYR_3', 'Jet Stream',
+  ...[[-5.4, 6.8, 1], [0, 5.4, 3], [5, 4, 1]].map(([x, r, tone]) => [tone, minus(oval(x, 0, r * 0.36, r), oval(x, 0, r * 0.36 - 0.9, r - 1.1))]), [2, some(line(-4.4, 0, 6, 0, 1.2), poly([4.4, 2.4], [7.8, 0], [4.4, -2.4]))]);
+// ---- Aeon
+ability('AEON_1', 'Pendulum',
+  [3, arc(0, 7, 11.4, 0.8, 232, 308)], [1, line(0, 7, 3.4, -2, 1)], [1, spin(20, each(spot(0, 1.2, 6.2), slab(-7, -5, 7, -0.6)), 0, 7)], [2, spin(20, each(minus(spot(0, 1.2, 6.2), spot(0, 1.8, 5.4)), slab(-7, -5.4, 7, -1)), 0, 7)], [2, spot(0, 6.8, 1.2)]);
+ability('AEON_2', 'Yesterday',
+  [3, some(spot(-4.6, 4, 1.7), line(-4.6, 2, -4.6, -2, 2.6), line(-5, -2, -6.4, -6.6, 1.3), line(-4.2, -2, -2.8, -6.4, 1.3))], [1, some(spot(0.2, 4, 1.8), line(0.2, 2, 0.2, -2, 2.8), line(-0.4, -2, -1.6, -6.6, 1.4), line(0.8, -2, 2.4, -6.4, 1.4))], [2, some(spot(5.2, 4, 1.9), line(5.2, 2, 5.2, -2, 3), line(4.6, -2, 3.6, -6.6, 1.5), line(5.8, -2, 7, -6.4, 1.5))]);
+ability('AEON_3', 'Stroke of Midnight',
+  [1, hoop(0, 0, 6.6, 1.5)], [3, some(...[30, 60, 120, 150, 210, 240, 300, 330].map(a => spin(a, slab(4.4, -0.4, 5.6, 0.4))))], [2, some(line(0, -0.6, 0, 4.8, 1.3), line(0, 0, 0.9, 3, 1.3))], [2, spot(0, 0, 1.2)], [2, some(slab(-0.5, 5.8, 0.5, 7.4))]);
+// ---- Graviton
+ability('GRAVITON_1', 'One Thousand Tons',
+  [1, poly([-4, 2.4], [4, 2.4], [6.4, -5.4], [-6.4, -5.4])], [1, hoop(0, 4.4, 2, 1.3)], [2, some(slab(-3.6, -3.6, -2.4, 0.2), hoop(0.2, -1.7, 1.4, 0.9), hoop(3.4, -1.7, 1.2, 0.8))], [3, slab(-7.4, -7.2, 7.4, -6)]);
+ability('GRAVITON_2', 'Satellite',
+  [3, spin(-24, minus(oval(0, 0, 7.6, 3), oval(0, 0, 6.4, 1.9)))], [1, spot(0, 0, 3)], [2, spot(-0.9, 1, 1)], [2, spot(6, 0.4, 1.7)], [2, some(line(4.6, 2.6, 2.8, 4, 0.7), line(6.4, 3.2, 5.4, 5.4, 0.7))]);
+ability('GRAVITON_3', 'Fall Up',
+  [1, some(...[-4.8, 0, 4.8].map((x, i) => poly([x - 2.2, 2 + (i === 1 ? 1.6 : 0)], [x, 5.8 + (i === 1 ? 1.6 : 0)], [x + 2.2, 2 + (i === 1 ? 1.6 : 0)])))], [3, some(...[-4.8, 0, 4.8].map((x, i) => slab(x - 0.8, -2.4, x + 0.8, 2.2 + (i === 1 ? 1.6 : 0))))], [2, some(slab(-6.6, -5.2, -3.4, -3.6), slab(-1.4, -4.4, 1.6, -2.8), slab(3.6, -5.4, 6.4, -3.8))], [3, slab(-7.4, -7.4, 7.4, -6.4)]);
+// ---- Geode
+ability('GEODE_1', 'Shatterstar',
+  [1, poly([-7.4, 0], [-4.4, 3], [-1.4, 0], [-4.4, -3])], [2, poly([-7.4, 0], [-4.4, 3], [-4.4, 0])], ...[52, 26, 0, -26, -52].map((a, i) => [i % 2 ? 3 : 1, spin(a, poly([2.6, 0], [5, 1.1], [8.4, 0], [5, -1.1]), -1.6, 0)]), [2, star(-0.4, 0, 4, 1.8, 0.6)]);
+ability('GEODE_2', 'Prism',
+  [3, some(line(-7.4, 0.6, -2, 0.6, 1))], [1, poly([0, 6.8], [-5.8, -4.4], [5.8, -4.4])], [0, poly([0, 4], [-3.4, -2.9], [3.4, -2.9])], [2, some(line(2, 1.6, 7.6, 3.4, 0.9), line(2.6, 0.2, 7.6, 0.2, 0.9), line(3.2, -1.2, 7.6, -3, 0.9))], [2, line(-7.4, 0.6, -1.8, 0.6, 0.8)]);
+ability('GEODE_3', 'Crystal Tide',
+  ...[[-5.6, 2.6, 3], [-2.6, 5, 1], [1, 7.2, 1], [4.8, 4.2, 3]].map(([x, h, tone]) => [tone, poly([x - 2, -4], [x - 0.6, h], [x + 0.6, h - 0.8], [x + 2, -4])]), [2, some(poly([0.2, -3], [0.4, 6.8], [1.2, -3]), poly([-3.2, -3], [-3, 4.4], [-2.4, -3]))], [1, some(arc(0, 1.4, 7.8, 1.1, 228, 312))], [3, arc(0, 1.4, 9.6, 0.9, 238, 302)]);
+// ---- Grimoire
+ability('GRIMOIRE_1', 'Paper Cuts',
+  ...[[-4, 3.4, 24, 1], [4.2, 2.8, -20, 1], [0, -4.2, 4, 1]].map(([x, y, a, tone]) => [tone, spin(a, slab(x - 2.1, y - 2.9, x + 2.1, y + 2.9), x, y)]), [3, some(...[[-4, 3.4, 24], [4.2, 2.8, -20], [0, -4.2, 4]].flatMap(([x, y, a]) => [1.2, 0, -1.2].map(d => spin(a, slab(x - 1.3, y + d - 0.3, x + 1.3, y + d + 0.3), x, y))))], [2, slash(-7.4, -2.4, 7.4, 1, 1.2)]);
+ability('GRIMOIRE_2', 'Slammed Shut',
+  [1, some(poly([-0.4, -6], [-6.4, -2.4], [-6.4, 6.4], [-0.4, 3.4]), poly([0.4, -6], [6.4, -2.4], [6.4, 6.4], [0.4, 3.4]))], [2, some(poly([-1.4, -3.6], [-5.2, -1.4], [-5.2, 4.4], [-1.4, 2.4]), poly([1.4, -3.6], [5.2, -1.4], [5.2, 4.4], [1.4, 2.4]))], [3, some(...[0, 1.8].flatMap(d => [line(-2, d - 1.4, -4.6, d + 0.2, 0.6), line(2, d - 1.4, 4.6, d + 0.2, 0.6)]))], [2, some(line(-7.6, 0.6, -7.4, 3, 0.7), line(7.6, 0.6, 7.4, 3, 0.7))]);
+ability('GRIMOIRE_3', 'The Last Word',
+  [1, poly([7.4, 7.4], [2.6, 6.4], [-1.6, 1.4], [-3, -2.2], [0.8, -0.6], [5.6, 3])], [2, line(6.6, 6.6, -4.6, -4.8, 0.9, 0.7)], [3, some(line(1, 1.6, 4, 2.6, 0.6), line(2.8, 3.4, 5.8, 4.6, 0.6))], [2, path([[-4.8, -5.2], [-2.4, -6.6], [0, -5.4], [2.4, -6.6], [5.2, -5.6]], 1)]);
+// ---- Ashborn
+ability('ASHBORN_1', 'Firebird',
+  [1, twin(poly([0, 1.8], [3.2, 5.4], [7.6, 6.2], [6.4, 2.6], [4.6, 0.6], [2.4, -0.8], [0, -1]))], [1, some(oval(0, 1, 1.8, 3.4), spot(0, 4.8, 1.6))], [3, some(line(0, -2, 0, -7.4, 1.6, 0.7), line(-0.8, -2, -3, -6.4, 1.3, 0.6), line(0.8, -2, 3, -6.4, 1.3, 0.6))], [2, some(twin(line(1.6, 2.6, 5.6, 4.8, 1)), spot(0, 4.9, 0.8))]);
+ability('ASHBORN_2', 'Egg of Rebirth',
+  [1, each(oval(0, -0.6, 5, 6.4), slab(-9, -9, 9, 9))], [2, path([[-4.8, 0.6], [-2.4, 2.2], [-0.6, -0.2], [1.6, 1.8], [4.8, 0]], 1.2)], [3, some(oval(-1.8, -3.6, 1.1, 1.3), oval(2, -2.6, 0.8, 1))], [2, some(line(0, 7.6, 0, 6.6, 0.9), line(-4.4, 6.4, -3.8, 5.4, 0.8), line(4.4, 6.4, 3.8, 5.4, 0.8))]);
+ability('ASHBORN_3', 'Burning Sky',
+  [1, twin(poly([0, 4], [3, 6.8], [7.8, 6], [5.4, 3.6], [2, 2], [0, 1.6]))], [2, twin(line(0.8, 3.4, 5.4, 5.4, 0.9))], ...[[-4.6, -1], [0, -2.6], [4.6, -1]].map(([x, y], i) => [i === 1 ? 1 : 3, some(oval(x, y - 1.8, 1.4, 1.9), poly([x - 1.4, y - 1.4], [x + 1.4, y - 1.4], [x, y + 2]))]), [2, spot(0, -4.8, 0.9)]);
+// ---- Odinson
+ability('ODINSON_1', 'Worthy',
+  [1, spin(-38, slab(-5.6, 1.4, 5.6, 7))], [2, spin(-38, slab(-4.6, 4.8, 4.6, 6))], [3, spin(-38, slab(-1, -7.6, 1, 1.4))], [2, path([[-6.4, 6.8], [-7.4, 3.4], [-5.8, 3.6], [-7, 0.4]], 0.9)]);
+ability('ODINSON_2', 'Bifrost',
+  ...[[7.6, 3], [6, 1], [4.4, 2], [2.8, 1]].map(([r, tone]) => [tone, arc(0, -5.6, r, 1.25, 0, 180)]), [3, slab(-7.6, -7, 7.6, -5.8)], [2, some(star(-5.6, 5.4, 4, 1.7, 0.5), star(5.8, 5, 4, 1.4, 0.5))]);
+ability('ODINSON_3', 'World Serpent',
+  [1, arc(0, 0, 5.6, 2.8, 62, 362)], [3, some(...[90, 125, 160, 195, 230, 265, 300, 335].map(a => spin(a, slab(5, -0.4, 7, 0.4))))], [1, spin(-8, poly([3, 1], [7.8, 1.6], [7.2, 5.4], [5, 7.6], [2.8, 4]))], [2, some(spot(5, 4.4, 0.8), line(5, 7.2, 4.6, 8, 0.6))]);
+// ---- Tengu
+ability('TENGU_1', 'One Cut',
+  [3, some(line(-7, 3.4, -3.4, 3.4, 0.8), line(-7.4, 0.6, -4.6, 0.6, 0.8))], [2, slash(-7.4, -5.8, 7.6, 6.2, 1.8)], [1, some(spot(5.4, -4, 1.4), line(5.4, -5.4, 5.4, -7.4, 2), line(-1.8, 2.6, 0.6, 5, 0.8), line(0, -4.4, 2.4, -2, 0.8))]);
+ability('TENGU_2', 'Homecoming',
+  ...[40, 14, -14, -40].map((a, i) => [i % 2 ? 3 : 1, spin(a, some(each(oval(3.6, 0, 3.8, 1.3), slab(-9, -9, 9, 9)), line(-1.4, 0, 1, 0, 0.6)), -5, 0)]), [2, some(poly([-7.6, 0], [-4.8, 2.4], [-4.8, 1], [-2.6, 1], [-2.6, -1], [-4.8, -1], [-4.8, -2.4]))]);
+ability('TENGU_3', 'The Great Tengu',
+  [1, some(oval(0, 0.4, 5.8, 6.6))], [2, twin(line(1.6, 3.4, 5.2, 5.2, 1.5))], [0, twin(oval(2.6, 1.6, 1.4, 1))], [2, twin(spot(2.6, 1.6, 0.6))], [3, line(0, 1, 0, -2.6, 2.4, 1.6)], [2, line(-0.4, 0.8, -0.2, -2.2, 0.7)], [0, slab(-3, -4.8, 3, -3.8)], [2, twin(line(5.8, 0, 6.6, -5.6, 1.6, 0.8))]);
+// ---- Bramble
+ability('BRAMBLE_1', 'Flytrap',
+  [1, some(arc(0, 1.6, 5.4, 2, 190, 262), arc(0, 1.6, 5.4, 2, 278, 350))], [2, some(...[-5.4, -3.6, -1.8, 1.8, 3.6, 5.4].map(x => line(x, -0.6 + abs(abs(x) - 5.4) * -0.7, x * 0.7, 2.4 - abs(abs(x) - 5.4) * 0.5, 1, 0.5)))], [3, line(0, -4, 0, -7.6, 1.5)], [1, some(oval(-2.6, -6.6, 2.4, 0.9), oval(2.6, -6.6, 2.4, 0.9))], [2, spot(0, 5.4, 1.2)]);
+ability('BRAMBLE_2', 'Vine Swing',
+  [3, slab(-7.4, 6.2, 0.4, 7.6)], [1, path([[-4, 6.4], [-2.6, 3], [0.6, 0.4], [2.6, -2]], 1.5)], [1, some(oval(-5, 3.6, 1.7, 0.9), oval(0.8, 3, 1.7, 0.9))], [2, some(spot(4, -2.4, 1.6), line(3.8, -3.8, 5.2, -5.8, 2), line(5, -5.6, 7.4, -5.2, 1.2), line(4.8, -6, 6, -7.6, 1.2))]);
+ability('BRAMBLE_3', 'Angry Forest',
+  [1, some(spot(0, 3.6, 4), spot(-3.8, 1.6, 3), spot(3.8, 1.6, 3))], [3, some(slab(-1.6, -7, 1.6, 0), line(-1, -6.8, -4, -7.4, 1), line(1, -6.8, 4, -7.4, 1))], [2, some(poly([-4, 3.4], [-1, 2.4], [-1.4, 1.2], [-3.4, 1.8]), poly([4, 3.4], [1, 2.4], [1.4, 1.2], [3.4, 1.8]))], [0, some(slab(-2.4, -1.2, 2.4, 0))], [2, some(slab(-1.6, -0.7, -0.8, 0), slab(0.8, -0.7, 1.6, 0))]);
+// ---- Torrent
+ability('TORRENT_1', 'Bubble',
+  [1, hoop(0, 0.4, 6.2, 1.3)], [2, arc(0, 0.4, 4.3, 1, 110, 160)], [3, some(spot(0, 2, 1.5), line(0, 0.4, 0, -1.6, 2.2), line(-0.5, -1.8, -1.4, -4, 1), line(0.5, -1.8, 1.4, -4, 1), line(-1, 0, -2.8, 1.8, 0.8), line(1, 0, 2.8, 1.8, 0.8))], [2, some(spot(6.6, 6.4, 0.9), spot(-6.6, -6.2, 0.8))]);
+ability('TORRENT_2', 'Surf\'s Up',
+  [1, minus(some(spot(-1.4, -1.2, 6.6), slab(-7.6, -7.4, 7.6, -4.6)), spot(2.6, 0.6, 4.4))], [2, some(arc(-1.4, -1.2, 6.2, 1.2, 20, 120), line(-7.4, -6.8, 7.4, -6.8, 1))], [2, some(spot(3.4, 2.6, 1.3), line(3.2, 1.2, 2.6, -1, 1.7))], [3, line(0, -2.8, 6, -1.4, 1.1)]);
+ability('TORRENT_3', 'Kraken',
+  ...[[-4.8, -1, 3], [4.8, 1, 3], [0, 0.4, 1]].map(([x, d, tone]) => [tone, path([[x, -7.4], [x + d, -3], [x - d * 0.6, 1.4], [x + d * 1.6, 4.6], [x + d * 2.6, 3.2]], 2.6, 0.9)]), [2, some(spot(0.2, -4.6, 0.6), spot(0.3, -2, 0.6), spot(0, 0.6, 0.5))], [2, path([[-7.4, -6.6], [-4.6, -5.8], [-1.8, -6.8], [1, -5.8], [3.8, -6.8], [7.2, -5.8]], 0.9)]);
+// ---- Miasma
+ability('MIASMA_1', 'Wasps',
+  ...[[1.6, 2, 1, 1], [-4.4, -3.6, 0.62, 3], [4.8, -5, 0.56, 3]].map(([x, y, k, tone]) => [tone, some(spin(-28, oval(x, y, 4 * k, 2 * k), x, y), spin(-28, oval(x + 0.4 * k, y + 2.9 * k, 1.5 * k, 2.4 * k), x, y), spin(-28, oval(x - 2 * k, y + 2.6 * k, 1.3 * k, 2 * k), x, y))]), [0, some(...[-1.2, 0.4, 2].map(d => spin(-28, slab(1.6 + d - 0.35, 0, 1.6 + d + 0.35, 4), 1.6, 2)))], [2, spin(-28, spot(-1.8, 2.4, 0.7), 1.6, 2)]);
+ability('MIASMA_2', 'Plague Toad',
+  [1, some(oval(0, -2, 6, 4.4), twin(spot(3.4, 2.6, 2.3)), twin(oval(5, -5.6, 2.8, 1.5)))], [2, twin(spot(3.4, 2.8, 1.3))], [0, twin(slab(2.6, 2.5, 4.2, 3.2))], [0, arc(0, 3, 5.4, 0.9, 222, 318)], [3, some(spot(-1.8, 0.8, 0.7), spot(1.4, 1.4, 0.6), spot(0, -4.6, 0.8))]);
+ability('MIASMA_3', 'Creeping Fog',
+  [3, some(spot(-4.8, -3.4, 2.9), spot(4.8, -3.4, 2.9), slab(-5, -6.4, 5, -2))], [1, some(spot(-2.2, -0.6, 3.2), spot(2.6, 0, 3), slab(-6, -4.6, 6, -2))], [2, some(spot(0, 3.8, 2.7), slab(-1.4, 0.4, 1.4, 2.6))], [0, some(spot(-1, 3.8, 0.75), spot(1, 3.8, 0.75), slab(-0.3, 0.6, 0.3, 1.8))]);
+// ---- Volt
+ability('VOLT_1', 'Ball Lightning',
+  [1, spot(0, 0, 4)], [2, spot(0, 0, 2.3)], [1, some(...[20, 92, 164, 236, 308].map(a => spin(a, path([[3.6, 0], [5, 1.1], [5.6, -0.7], [7.8, 0.3]], 1.1))))]);
+ability('VOLT_2', 'Live Wire',
+  [1, path([[-7, -5.4], [-3.4, 3.8], [0.4, -3.4], [4, 4.6], [7.2, -1.6]], 1.5)], [2, some(spot(-3.4, 4, 1.7), spot(0.4, -3.6, 1.7), spot(4, 4.8, 1.7))], [3, some(line(-6, -7.2, -3, -7.2, 0.8), line(-7.6, -2, -7.4, 0.6, 0.8))]);
+ability('VOLT_3', 'High Voltage',
+  ...[[-5.4, -5.6, 1], [5.4, -5.6, 1], [0, 0.6, 3]].map(([x, y, tone]) => [tone, some(slab(x - 1, y - 1, x + 1, y + 4.4), spot(x, y + 5.2, 1.8), slab(x - 2, y - 1.8, x + 2, y - 0.8))]), [2, some(path([[-5.4, -0.4], [-2, 0.8], [0.4, -1], [2.6, 0.6], [5.4, -0.4]], 0.9), path([[-4.8, 1], [-3.4, 3.4], [-1.4, 5.4]], 0.9), path([[4.8, 1], [3.4, 3.4], [1.4, 5.4]], 0.9))]);
+// ---- Echo
+ability('ECHO_1', 'Ricochet',
+  [3, some(slab(-7.6, -7.4, 7.6, -6.2), slab(6.4, -7.4, 7.6, 7.4))], [1, path([[-7, 3.4], [-1, -5], [5.4, 0.6], [1.8, 4.4]], 1)], [2, some(oval(-0.4, 3.8, 1.9, 1.4), slab(0.7, 3.8, 1.5, 7.6), line(1.2, 7.4, 3.6, 6.2, 1))], [2, some(star(-1, -5, 4, 1.5, 0.5), star(5.4, 0.6, 4, 1.5, 0.5))]);
+ability('ECHO_2', 'Stolen Voice',
+  [1, oval(-2.4, 0, 4.6, 5.6)], [0, oval(-2.4, 0, 3, 4)], [3, oval(-2.4, -2, 2, 1.5)], [2, some(slab(-4.2, 2.2, -0.6, 3.4))], [2, some(arc(-2.4, 0, 6.8, 1.1, -34, 34), arc(-2.4, 0, 9, 1.1, -38, 38))]);
+ability('ECHO_3', 'Crescendo',
+  ...[-6.2, -3.7, -1.2, 1.3, 3.8, 6.3].map((x, i) => [i % 2 ? 1 : 3, slab(x - 1, -7, x + 1, [-3.6, -1.2, 1, -0.4, 4, 7.4][i])]), [2, some(...[-6.2, -3.7, -1.2, 1.3, 3.8, 6.3].map((x, i) => slab(x - 1, [-3.6, -1.2, 1, -0.4, 4, 7.4][i] - 1.3, x + 1, [-3.6, -1.2, 1, -0.4, 4, 7.4][i])))]);
+// ---- Alchemist
+ability('ALCHEMIST_1', 'Chain Reaction',
+  [1, some(spot(0, 1, 3.9), slab(-1.1, 4, 1.1, 7.4))], [2, some(slab(-1.8, 6.4, 1.8, 7.6), each(spot(0, 1, 2.8), slab(-9, -9, 9, 1)))], ...[[-6, -2], [-3.4, -6], [3.4, -6], [6, -2]].map(([x, y], i) => [i % 2 ? 1 : 3, some(spot(x, y, 1.6), slab(x - 0.5, y + 1, x + 0.5, y + 2.6))])  );
+ability('ALCHEMIST_2', 'Shrinking Brew',
+  [1, some(poly([-1.4, 7], [1.4, 7], [1.4, 2.4], [5, -4], [-5, -4], [-1.4, 2.4]))], [2, poly([-2.6, -0.6], [2.6, -0.6], [4, -3.2], [-4, -3.2])], [3, slab(-2, 6.4, 2, 7.6)], [2, some(poly([-7.6, -5], [-4.6, -6.4], [-7.6, -7.6]), poly([7.6, -5], [4.6, -6.4], [7.6, -7.6]))], [1, some(spot(0, -5.6, 0.8), slab(-0.6, -7.6, 0.6, -6.4))]);
+ability('ALCHEMIST_3', 'Midas Touch',
+  [1, some(slab(-3.4, -7, 3.4, -1), slab(-3.4, -2, -1.9, 3.8), slab(-1.5, -2, 0, 5.4), slab(0.4, -2, 1.9, 5), slab(2.3, -2, 3.6, 3.4), line(-3, -4, -6, -0.6, 1.8))], [2, some(star(5.8, 5.6, 4, 2.4, 0.7), star(-4.8, 5, 4, 1.8, 0.6), star(6.4, -1.4, 4, 1.4, 0.5))], [3, some(slab(-2.2, -7, 2.2, -5.8))]);
+// ---- Drakon
+ability('DRAKON_1', 'Snapping Jaws',
+  [1, poly([-7.4, 1], [-5, 5.6], [0.6, 6.4], [7.4, 3.6], [7, 1.4], [-1, 0.6], [-3.4, 0.4])], [1, poly([-7.4, -1], [-3.6, -1.6], [1, -3], [6, -2.6], [4.6, -5.4], [-3, -6.4])], [2, some(...[0.4, 2.6, 4.8, 6.6].map(x => poly([x - 0.8, 1.6], [x + 0.8, 1.7], [x, -0.7])), ...[1.6, 3.8].map(x => poly([x - 0.8, -2.8], [x + 0.8, -2.8], [x, -0.6])))], [0, spot(-1.4, 3.8, 0.9)], [2, spot(-1.4, 3.8, 0.45)], [3, line(-4.4, 5, -7.4, 7.4, 1.4, 0.6)]);
+ability('DRAKON_2', 'Roar of Dread',
+  [1, some(spot(-4.2, 1, 3), poly([-3, 3.6], [1, 2.4], [-2, 0.8], [0.6, -2], [-4, -1.8]))], [0, spot(-4, 1.8, 0.7)], [3, some(arc(-3, 0.4, 6, 1.1, -42, 42))], [1, arc(-3, 0.4, 8.2, 1.1, -36, 36)], [2, arc(-3, 0.4, 10.2, 1.1, -30, 30)], [3, some(line(-6, 3.4, -7.6, 6.2, 1.2, 0.5), line(-4, 4, -4.4, 7, 1.2, 0.5))]);
+ability('DRAKON_3', 'Dragonstrafe',
+  [1, some(twin(poly([0, 4.6], [3.4, 7.4], [7.8, 5.6], [5.8, 4.4], [4.6, 2.6], [2.8, 3], [1.4, 1.6])), line(0, 6.4, 0, 0.6, 1.8, 0.8))], ...[[-5.4, 3], [-2, 1], [2, 1], [5.4, 3]].map(([x, tone]) => [tone, some(oval(x, -5.4, 1.5, 1.8), poly([x - 1.5, -5], [x + 1.5, -5], [x + 0.2, -1]))]), [2, some(spot(-2, -5.8, 0.8), spot(2, -5.8, 0.8))]);
+// ---- Reaper
+ability('REAPER_1', 'Harvest',
+  [3, line(4.6, 6.8, 1.6, -7.4, 1.3)], [1, minus(spot(1.4, 0.8, 7), spot(2.6, -1.6, 6.8))], [2, minus(each(spot(1.4, 0.8, 7), slab(-9, -1, 4, 9)), spot(1.8, 0, 6.8))], [2, some(line(-6, -6.4, -1.6, -6.4, 1), poly([-2.6, -4.8], [0.4, -6.4], [-2.6, -8]))]);
+ability('REAPER_2', 'Last Candle',
+  [2, slab(-2.4, -5.6, 2.4, 1.6)], [1, some(oval(0, -6.4, 5.4, 1.2), slab(-2.4, -0.4, -1.4, 1.6), slab(1, -2.2, 2.4, 1.6))], [3, slab(-0.3, 1.6, 0.3, 3)], [1, some(oval(0, 4.6, 1.8, 2.1), poly([-1.8, 4.8], [1.8, 4.8], [0.2, 8]))], [2, oval(0, 4.2, 0.8, 1.1)]);
+ability('REAPER_3', 'Death Walks',
+  [1, some(spot(-0.8, 3.2, 3.6), poly([-4.4, 3.2], [2.8, 3.2], [4.4, -7.4], [-6, -7.4]))], [0, oval(-0.8, 2.6, 2.1, 2.5)], [2, some(spot(-1.6, 2.9, 0.65), spot(0.2, 2.9, 0.65))], [3, line(5.6, 6, 5.6, -7.4, 1)], [2, minus(spot(1, 1.8, 6), spot(1.2, 0, 5.8), slab(-9, -9, 9, 3.4), slab(6.4, -9, 9, 9))]);
+// ---- Fenrir
+ability('FENRIR_1', 'The Pack',
+  ...[[0, 1.6, 1, 1], [-4.6, -4.2, 0.62, 3], [4.6, -4.2, 0.62, 3]].map(([x, y, k, tone]) => [tone, some(poly([x - 4 * k, y + 5 * k], [x - 1.6 * k, y + 2.8 * k], [x + 1.6 * k, y + 2.8 * k], [x + 4 * k, y + 5 * k], [x + 3.8 * k, y - 0.4 * k], [x, y - 4.8 * k], [x - 3.8 * k, y - 0.4 * k]))]), [2, some(poly([-2.6, 2.6], [-0.6, 1.4], [-2.2, 1.2]), poly([2.6, 2.6], [0.6, 1.4], [2.2, 1.2]), spot(0, -2.2, 0.8))]);
+ability('FENRIR_2', 'Over the Shoulder',
+  [2, some(spot(-2, 3, 1.8), line(-2, 1, -1.4, -2.6, 2.8), line(-1.8, -3, -3, -7, 1.5), line(-1, -3, 0.8, -7, 1.5))], [1, some(path([[-2, 0.6], [1, 2], [2, 4.4]], 1.4))], [1, arc(0, 0, 7, 1.2, 10, 96)], [1, poly([5, 1.4], [7, -2], [8.8, 1.4])], [3, some(spin(40, oval(4, 5.6, 2.6, 1.2), 4, 5.6))]);
+ability('FENRIR_3', 'True Form',
+  [1, poly([-6.6, 7.2], [-3, 4], [3, 4], [6.6, 7.2], [6.4, 0.6], [2.8, -3], [0, -7.4], [-2.8, -3], [-6.4, 0.6])], [2, some(poly([-4.8, 2.6], [-1.2, 0.8], [-3.8, 0]), poly([4.8, 2.6], [1.2, 0.8], [3.8, 0]))], [3, some(poly([-1.6, -3], [1.6, -3], [0, -5]))], [2, some(line(-7.6, -2, -5.4, -4, 0.8), line(7.6, -2, 5.4, -4, 0.8))]);
+// ---- Djinn
+ability('DJINN_1', 'Genie\'s Fist',
+  [3, some(line(-7.4, -5.4, -3, -1.2, 2.4, 4.6))], [1, some(pill(1.4, 0.8, 4.4, 4.2, 1.6))], [2, some(slab(3.4, 2.6, 5.4, 4.4), slab(3.4, 0.4, 5.6, 2), slab(3.4, -1.8, 5.4, -0.2))], [3, some(line(-2.8, 3.8, -1, -4, 1))], [2, some(line(7, 4.4, 7.6, 6, 0.8), line(7.4, 1.2, 8, 1.2, 0.8), line(7, -2, 7.6, -3.6, 0.8))]);
+ability('DJINN_2', 'Shell Game',
+  ...[[-5.4, 0, 3], [5.4, 0, 3], [0, 5.4, 3], [0, -5.2, 1]].map(([x, y, tone]) => [tone, some(spot(x, y + 1.2, 1.4), poly([x - 1.8, y - 2.2], [x + 1.8, y - 2.2], [x + 1, y + 0.4], [x - 1, y + 0.4]))]), [2, star(0, 0, 4, 2.6, 0.8)]);
+ability('DJINN_3', 'Worm of the Dunes',
+  [1, some(slab(-3.2, -5, 3.2, 3.4), oval(0, 3.6, 4.4, 3))], [0, oval(0, 4.2, 2.8, 1.7)], [2, some(...[-2.6, -0.9, 0.9, 2.6].map(x => poly([x - 0.7, 5.8 - abs(x) * 0.3], [x + 0.7, 5.8 - abs(x) * 0.3], [x * 0.7, 3.8])))], [3, some(slab(-3.2, -0.2, 3.2, 0.5), slab(-3.2, -2.8, 3.2, -2.1))], [2, path([[-7.6, -5.4], [-4.4, -4.4], [-1.6, -5.8], [1.6, -4.6], [4.6, -5.8], [7.6, -4.8]], 1)], [3, slab(-7.6, -7.4, 7.6, -6)]);
+
+menu('PASSIVE', 'Passive', 0xFF5C7A,
+  [1, some(twin(spot(3.2, 2.2, 3.6)), poly([-6.2, 0.4], [0, -7.2], [6.2, 0.4], [0, 3.4]))],
+  [2, arc(-3.2, 2.2, 2, 1.1, 90, 190)]);
+
+menu('CONTROLS', 'Controls', 0x6FC3FF,
+  [1, pill(0, 0, 4.9, 7.4, 4.6)], [2, each(pill(0, 0, 4.9, 7.4, 4.6), slab(-9, 1.2, 0, 9))],
+  [0, some(slab(-5, 0.6, 5, 1.5), slab(-0.45, 1.2, 0.45, 8))], [3, pill(0, 3.8, 1.1, 1.8, 1)]);
+
+menu('CODEX', 'Codex', 0xC9A2FF,
+  [1, twin(poly([0, 4.4], [7.6, 6], [7.6, -5], [0, -6.6]))],
+  [2, twin(poly([0.6, 4], [6.6, 5.4], [6.6, -3.6], [0.6, -5]))],
+  [3, twin(some(slab(2, 2, 5, 3), slab(2, 0, 5, 1), slab(2, -2, 4, -1)))]);
+
+menu('BACK', 'Back', 0xFFD166,
+  [1, some(poly([-7.4, 0], [-0.4, 6.4], [-0.4, -6.4]), slab(-1, -2.4, 7, 2.4))], [2, slab(-3, 0.6, 6, 1.6)]);
+
+menu('CLOSE', 'Close', 0xFF4B4B, [1, some(line(-4.8, -4.8, 4.8, 4.8, 3.4), line(-4.8, 4.8, 4.8, -4.8, 3.4))], [2, line(-5, 5, -2.4, 2.4, 1.2)]);
+
+menu('ON', 'On', 0x5BE37D, [1, pill(0, 0, 7.4, 4.5, 4.5)], [2, spot(2.9, 0, 3.2)]);
+
+menu('OFF', 'Off', 0x9A93A8, [3, pill(0, 0, 7.4, 4.5, 4.5)], [1, spot(-2.9, 0, 3.2)]);
+
+// ------------------------------------------------------------------ pictures
+
+/** The tone of every pixel of an icon's symbol, in a picture size by size big with `unit` pixels for one step (0 = nothing). */
+function tones(id, size, unit, fill = 0.5) {
+  const out = new Uint8Array(size * size), S = 4;
+  for (const [tone, shape] of ICONS[id].parts) {
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      let hit = 0;
+      for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+        if (shape((x + (i + 0.5) / S - size / 2) / unit, (size / 2 - y - (j + 0.5) / S) / unit) <= 0) hit++;
+      }
+      if (hit >= S * S * fill) out[y * size + x] = tone;
+    }
+  }
+  return out;
+}
+
+const TILE = 32;
+const tileShape = pill(0, 0, TILE / 2, TILE / 2, 7);
+
+/** The dark tile every icon in a menu stands on (4 bytes a pixel). */
+function tile() {
+  const out = new Uint8Array(TILE * TILE * 4);
+  for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+    if (tileShape(x + 0.5 - TILE / 2, y + 0.5 - TILE / 2) <= 0) out.set([13, 9, 20, 255], (y * TILE + x) * 4);
+  }
+  return out;
+}
+
+/** The two pictures of an icon in a menu: tint = in greys, for the power's colour; top = its white parts. */
+function iconLayers(id) {
+  const t = tones(id, TILE, 1.44), tint = new Uint8Array(TILE * TILE * 4), top = new Uint8Array(TILE * TILE * 4);
+  const tone = (x, y) => x < 0 || y < 0 || x >= TILE || y >= TILE ? 0 : t[y * TILE + x];
+  for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+    const X = x + 0.5 - TILE / 2, Y = y + 0.5 - TILE / 2, d = tileShape(X, Y), o = (y * TILE + x) * 4;
+    if (d > -1) continue;
+    const k = tone(x, y), sun = clamp((-X - Y) / 26, -1, 1);
+    let g;
+    if (d > -3) g = (d > -2 ? 0.8 : 0.52) + 0.2 * sun;
+    else {
+      // the field behind the symbol: dark, with a soft light in its middle; right below the symbol its shadow
+      g = 0.13 + 0.17 * clamp(1 - hypot(X, Y + 1) / 13, 0, 1);
+      if (!k && (tone(x - 1, y - 1) || tone(x, y - 1))) g = 0.05;
+    }
+    if (k && d <= -3) {
+      const up = !tone(x, y - 1) || !tone(x - 1, y), down = !tone(x, y + 1) || !tone(x + 1, y);
+      if (k === 2) {
+        const v = down && !up ? 206 : up ? 255 : 236;
+        top.set([v, v, v, 255], o);
+      }
+      g = (k === 3 ? 0.44 : 0.82) + (up ? 0.16 : down ? -0.18 : 0) - 0.05 * Y / 12;
+    }
+    const v = round(clamp(round(g * 24) / 24, 0, 1) * 255);
+    tint.set([v, v, v, 255], o);
+  }
+  return { tint, top };
+}
+
+/** An icon the way a menu shows it, in a colour (TILE by TILE pixels, 4 bytes each). */
+function iconPicture(id, colour) {
+  const { tint, top } = iconLayers(id), out = tile(), c = rgb(colour);
+  for (let i = 0; i < TILE * TILE; i++) {
+    if (tint[i * 4 + 3]) for (let k = 0; k < 3; k++) out[i * 4 + k] = round(tint[i * 4 + k] * c[k] / 255);
+    if (top[i * 4 + 3]) for (let k = 0; k < 3; k++) out[i * 4 + k] = top[i * 4 + k];
+  }
+  return out;
+}
+
+/** The bare symbol for text, 16 by 16 in greys (the text's colour does the rest). */
+function glyph(id) {
+  const t = tones(id, 16, 1, 0.44), out = new Uint8Array(16 * 16 * 4);
+  t.forEach((k, i) => {
+    if (!k) return;
+    const v = k === 2 ? 255 : k === 1 ? 196 : 112;
+    out.set([v, v, v, 255], i * 4);
+  });
+  return out;
+}
+
+Object.assign(root.MythicOrbs, { ICONS, TILE, tile, iconLayers, iconPicture, glyph });
+
+})(window);
+</script>
+
+<script>
+const $ = id => document.getElementById(id), M = window.MythicOrbs;
+
+/** Draws many orbs with WebGL, from their boxes and textures (what Minecraft gets), not from the cubes. */
+class Stage {
+  constructor(canvas) {
+    this.canvas = canvas;
+    const gl = this.gl = canvas.getContext('webgl', { antialias: true, preserveDrawingBuffer: true, alpha: true, premultipliedAlpha: false });
+    if (!gl) throw new Error('This browser has no WebGL.');
+    const sh = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      return s;
+    };
+    const p = gl.createProgram();
+    gl.attachShader(p, sh(gl.VERTEX_SHADER, `attribute vec3 pos; attribute vec3 nor; attribute vec2 uv; uniform mat3 turn; uniform float zoom;
+      uniform vec3 off; varying vec2 vuv; varying float lit;
+      void main() {
+        vec3 q = turn * pos * zoom + off; vec3 n = normalize(turn * nor);
+        float l = max(0.0, dot(n, normalize(vec3(0.2, 1.0, -0.7)))) + max(0.0, dot(n, normalize(vec3(-0.2, 1.0, 0.7))));
+        lit = min(1.0, l * 0.6 + 0.4); vuv = uv;
+        gl_Position = vec4(q.xy, -q.z * 0.4, 1.0);
+      }`));
+    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, `precision mediump float; varying vec2 vuv; varying float lit; uniform sampler2D tex;
+      void main() { vec4 c = texture2D(tex, vuv); if (c.a < 0.1) discard; gl_FragColor = vec4(c.rgb * lit, c.a); }`));
+    gl.linkProgram(p);
+    gl.useProgram(p);
+    this.loc = { pos: gl.getAttribLocation(p, 'pos'), nor: gl.getAttribLocation(p, 'nor'), uv: gl.getAttribLocation(p, 'uv'),
+      turn: gl.getUniformLocation(p, 'turn'), zoom: gl.getUniformLocation(p, 'zoom'), off: gl.getUniformLocation(p, 'off') };
+    gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.made = {};
+  }
+
+  load(id) {
+    if (this.made[id]) return this.made[id];
+    const gl = this.gl, m = M.build(id), h = m.n / 2;
+    // solid sides first, see-through ones after them; still and moving ones have a texture each
+    const groups = [{ live: false, data: [] }, { live: true, data: [] }, { live: false, glass: true, data: [] }, { live: true, glass: true, data: [] }];
+    for (const s of m.sheets) {
+      const { d, u, v } = M.SIDES.find(q => q.name === s.name), tex = s.live ? m.live : m.still;
+      // the corner of the picture's top left, then across (u) and down (v)
+      const c = [0, 1, 2].map(k => ((d[k] || -u[k] || -v[k]) > 0 ? s.to[k] : s.from[k]) - h);
+      const at = (i, j) => [...[0, 1, 2].map(k => (c[k] + u[k] * i * s.w + v[k] * j * s.h) / h), ...d,
+        (s.x + i * s.w) / tex.size, (s.y + j * s.h) / tex.size];
+      let glass = false;
+      for (const px of tex.frames) for (let i = 0; i < s.w * s.h && !glass; i++) {
+        const a = px[((s.y + Math.floor(i / s.w)) * tex.size + s.x + i % s.w) * 4 + 3];
+        glass = a > 0 && a < 255;
+      }
+      groups[(glass ? 2 : 0) + (s.live ? 1 : 0)].data.push(...at(0, 0), ...at(0, 1), ...at(1, 1), ...at(0, 0), ...at(1, 1), ...at(1, 0));
+    }
+    const textures = t => t && t.frames.map(px => {
+      const x = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, x);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, t.size, t.size, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST],
+        [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      return x;
+    });
+    const still = textures(m.still), live = textures(m.live), parts = [];
+    for (const g of groups) {
+      if (!g.data.length) continue;
+      const buffer = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(g.data), gl.STATIC_DRAW);
+      parts.push({ buffer, count: g.data.length / 8, tex: g.live ? live : still });
+    }
+    return this.made[id] = { parts, m };
+  }
+
+  clear() {
+    this.gl.clearColor(0, 0, 0, 0);
+    this.gl.clear(this.gl.COLOR_BUFFER_BIT | this.gl.DEPTH_BUFFER_BIT);
+  }
+
+  /** The square that the next things are drawn into, in CSS pixels from the canvas' top left. */
+  frame(x, y, size) {
+    const dpr = this.canvas.width / this.canvas.clientWidth, s = size * dpr;
+    this.gl.viewport(x * dpr, this.canvas.height - y * dpr - s, s, s);
+  }
+
+  /** Turned around the up axis, then tilted toward the viewer (three columns: where x, y and z go). */
+  static turn(yaw, pitch) {
+    const a = yaw * Math.PI / 180, b = pitch * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
+    return [ca, sa * sb, -sa * cb, 0, cb, sb, sa, -ca * sb, ca * cb];
+  }
+
+  /** One thing in that square: zoom = how much of the square half its grid fills, off = how far from the square's middle. */
+  thing(id, yaw, pitch, zoom, off, ticks) {
+    const gl = this.gl, o = this.load(id);
+    gl.uniformMatrix3fv(this.loc.turn, false, new Float32Array(Stage.turn(yaw, pitch)));
+    gl.uniform1f(this.loc.zoom, zoom);
+    gl.uniform3fv(this.loc.off, new Float32Array(off));
+    for (const part of o.parts) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, part.buffer);
+      for (const [loc, size, at] of [[this.loc.pos, 3, 0], [this.loc.nor, 3, 12], [this.loc.uv, 2, 24]]) {
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 32, at);
+      }
+      gl.bindTexture(gl.TEXTURE_2D, part.tex[Math.floor(ticks / o.m.time) % part.tex.length]);
+      gl.drawArrays(gl.TRIANGLES, 0, part.count);
+    }
+  }
+
+  /** places: [{ id, x, y, size }] in CSS pixels from the canvas' top left. */
+  draw(places, yaw, pitch, ticks) {
+    this.clear();
+    for (const pl of places) {
+      this.frame(pl.x, pl.y, pl.size);
+      this.thing(pl.id, yaw, pitch, 0.8 * M.build(pl.id).zoom, [0, 0, 0], ticks);
+    }
+  }
+}
+
+/**
+ * A player with their orb, from three sides: at their left, not turning, pointing the way they look. The numbers are the
+ * plugin's own defaults (config.yml: vfx.aura-orb-size, -distance and -height; fx/Aura.java: facing and FRONT).
+ */
+const Worn = {
+  views: [['From behind (F5)', 180], ['From the front', 0], ['From their left', -90]],
+  cell: 250, stage: null, size: 0.65, left: 0.85, up: 1.45, front: -0.1,
+  // drawn from the side, so next to a player they get a quarter turn: their spout, wave or hammer head points forward
+  facing: { DJINN: -90, TORRENT: -90, ODINSON: 90 },
+  layout() {
+    const into = $('worn'), gap = 8, cell = this.cell, width = this.views.length * (cell + gap) - gap, height = cell + 22;
+    into.innerHTML = '';
+    into.style.height = height + 'px';
+    this.views.forEach(([name], i) => {
+      const d = document.createElement('div'), b = document.createElement('b');
+      d.className = 'cell';
+      Object.assign(d.style, { position: 'absolute', left: i * (cell + gap) + 'px', top: 0, width: cell + 'px', height: height + 'px' });
+      b.textContent = name;
+      d.appendChild(b);
+      into.appendChild(d);
+    });
+    const canvas = document.createElement('canvas'), dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+    canvas.style.width = width + 'px';
+    canvas.style.height = height + 'px';
+    into.appendChild(canvas);
+    this.stage = new Stage(canvas);
+  },
+  draw(ticks) {
+    // a square shows 2.5 blocks, with the middle of its player's body in the middle
+    const k = 1 / 1.25, id = $('power').value, pitch = 8;
+    this.stage.clear();
+    this.views.forEach(([, yaw], i) => {
+      const m = Stage.turn(yaw, pitch), put = (x, y, z) => [0, 1, 2].map(q => (m[q] * x + m[3 + q] * (y - 0.98) + m[6 + q] * z) * k);
+      this.stage.frame(i * (this.cell + 8), 0, this.cell);
+      this.stage.thing('PLAYER', yaw, pitch, 0.9375 * k, put(0, 0.9375, 0), ticks);
+      this.stage.thing(id, yaw + (this.facing[id] || 0), pitch, this.size * 0.4 * M.build(id).zoom * k,
+        put(this.left, this.up + 0.05 * Math.sin(ticks * 0.105), this.front), ticks);
+    });
+  },
+};
+
+const Gallery = {
+  ids: Object.keys(M.ORBS), cell: 150, stage: null, places: [],
+  layout() {
+    const sheet = $('sheet'), width = Math.max(this.cell, sheet.clientWidth || 1200), gap = 8, cell = this.cell;
+    const cols = Math.max(1, Math.floor((width + gap) / (cell + gap)));
+    sheet.innerHTML = '';
+    this.places = [];
+    let y = 0;
+    this.ids.forEach((id, i) => {
+      const x = (i % cols) * (cell + gap), top = Math.floor(i / cols) * (cell + 22 + gap);
+      const d = document.createElement('div'), b = document.createElement('b');
+      d.className = 'cell';
+      Object.assign(d.style, { position: 'absolute', left: x + 'px', top: top + 'px', width: cell + 'px', height: cell + 22 + 'px' });
+      b.textContent = M.ORBS[id].name;
+      d.appendChild(b);
+      sheet.appendChild(d);
+      this.places.push({ id, x: x + 2, y: top + 2, size: cell - 4 });
+      y = top + cell + 22;
+    });
+    sheet.style.height = y + 'px';
+    const canvas = document.createElement('canvas'), dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = width * dpr;
+    canvas.height = y * dpr;
+    canvas.style.width = width + 'px';
+    canvas.style.height = y + 'px';
+    sheet.appendChild(canvas);
+    this.stage = new Stage(canvas);
+  },
+  still(yaw = +$('angle').value, pitch = +$('tilt').value, ticks = 0) {
+    this.stage.draw(this.places, yaw, pitch, ticks);
+  },
+  /** Only these orbs, this big, standing still at this angle (to look at them closely). */
+  look(ids, cell, yaw, pitch, ticks) {
+    window.STILL = true;
+    this.ids = ids.length ? ids : Object.keys(M.ORBS);
+    this.cell = cell;
+    this.layout();
+    this.still(yaw, pitch, ticks);
+  },
+};
+
+/** A small picture (4 bytes a pixel) as a card with a name under it. */
+function card(into, size, px, name) {
+  const d = document.createElement('div'), c = document.createElement('canvas'), s = document.createElement('small');
+  d.className = 'icon';
+  c.width = c.height = size;
+  c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px), size, size), 0, 0);
+  s.textContent = name;
+  d.append(c, s);
+  into.appendChild(d);
+}
+
+function section(title, fill) {
+  const h = document.createElement('h2'), d = document.createElement('div');
+  h.textContent = title;
+  d.className = 'icons';
+  $('more').append(h, d);
+  fill(d);
+}
+
+const t0 = performance.now();
+let sheets = 0, bytes = 0;
+for (const id of Gallery.ids) {
+  const m = M.build(id);
+  sheets += m.sheets.length;
+  for (const t of [m.still, m.live]) if (t) bytes += t.size * t.size * t.frames.length * 4;
+}
+$('info').textContent = Gallery.ids.length + ' orbs, ' + Math.round(sheets / Gallery.ids.length) + ' surfaces each, ' + (bytes / 1048576).toFixed(1)
+  + ' MB of pictures, made in ' + Math.round(performance.now() - t0) + ' ms';
+Gallery.layout();
+
+// a plain player for the preview (only on this page: the build never sees it), 32 cubes tall like a player's skin
+M.orb('PLAYER', 'A player', { n: 32 }, g => {
+  const { box, both, mat } = M, skin = mat(0xB9A897), shirt = mat(0x6C6288), trousers = mat(0x453D5C), hair = mat(0x4B3B34), eye = mat(0x2B2233);
+  g.fill(box(-4, -16, -2, 4, -4, 2), trousers);
+  g.fill(box(-4, -4, -2, 4, 8, 2), shirt);
+  g.fill(both(box(4, -4, -2, 8, 8, 2)), (x, y) => (y < 2 ? skin : shirt));
+  g.fill(box(-4, 8, -4, 4, 16, 4), (x, y, z) => (y > 14 || (z < 2 && y > 11) || z < -2 ? hair : skin));
+  g.dots(1.5, 11.5, 3.5, eye).dots(2.5, 11.5, 3.5, mat(0xF4F0FA));
+});
+for (const id of Gallery.ids) $('power').add(new Option(M.ORBS[id].name, id, id === 'FENRIR', id === 'FENRIR'));
+Worn.layout();
+
+const colours = [0xC9A2FF, 0xFF9A3C, 0x63D6FF, 0x7CE86A, 0xFF6B7D, 0xFFD65C];
+section('Ability icons (in the game each one takes the colour of its power)', d => {
+  Object.values(M.ICONS).filter(i => i.kind === 'ability').forEach((i, k) => card(d, M.TILE, M.iconPicture(i.id, colours[k % colours.length]), i.name));
+});
+section('Menu icons', d => {
+  for (const i of Object.values(M.ICONS)) if (i.kind === 'menu') card(d, M.TILE, M.iconPicture(i.id, i.colour), i.name);
+});
+section('Inside text: the ability icons', d => { for (const i of Object.values(M.ICONS)) card(d, 16, M.glyph(i.id), i.name); });
+section('Inside text: the orbs', d => { for (const id of Gallery.ids) card(d, 16, M.flat(id), M.ORBS[id].name); });
+
+let yaw = -26, before = performance.now();
+const loop = now => {
+  if (!window.STILL) {
+    if ($('spin').checked) {
+      yaw = (yaw + (now - before) * 0.045 + 180) % 360 - 180;
+      $('angle').value = yaw;
+    } else yaw = +$('angle').value;
+    Gallery.still(yaw, +$('tilt').value, now / 50);
+    Worn.draw(now / 50);
+  }
+  before = now;
+  requestAnimationFrame(loop);
+};
+requestAnimationFrame(loop);
+window.addEventListener('resize', () => { if (!window.STILL) Gallery.layout(); });
+</script>
+</body>
+</html>

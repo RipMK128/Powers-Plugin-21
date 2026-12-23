@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MythicPowers sounds</title>
+<meta name="claude:search" content="A sound board for the MythicPowers Minecraft plugin: every one of its custom sound effects as a button that plays it. The sounds are synthesized in the page from oscillators and noise, with sliders for pitch and volume. Dark purple page with buttons grouped by kind.">
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; background: #15111c; color: #ece6f5; margin: 0; padding: 24px 32px 60px; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  p { margin: 0 0 16px; color: #b9aecb; max-width: 760px; }
+  .bar { display: flex; gap: 16px; align-items: center; margin-bottom: 18px; flex-wrap: wrap; }
+  .bar label { color: #b9aecb; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: #a58bd6; margin: 22px 0 8px; }
+  .grid { display: flex; flex-wrap: wrap; gap: 6px; }
+  button { font: inherit; padding: 5px 10px; border-radius: 6px; border: 1px solid #4d3a6b; background: #261d35; color: #ece6f5; cursor: pointer; }
+  button:hover { background: #352851; }
+  button.playing { background: #5b3f8f; border-color: #8a6bc7; }
+  small { color: #8d81a3; }
+</style>
+</head>
+<body>
+<h1>MythicPowers sounds</h1>
+<p>Every sound the plugin plays, made from scratch right here in your browser, exactly the way the GitHub build makes them
+(sounds/generate-sounds.js). Click one to hear it. "Pitch" plays it higher or lower, like the plugin does
+(0.5 to 2, the most Minecraft allows).</p>
+<div class="bar">
+  <label>Pitch <input id="pitch" type="range" min="0.5" max="2" step="0.05" value="1"> <span id="pitchText">1.00</span></label>
+  <label>Volume <input id="volume" type="range" min="0" max="1" step="0.05" value="0.8"></label>
+  <small id="count"></small>
+</div>
+<div id="list"></div>
+<h2>The Reverse Card's picture (in the same pack)</h2>
+<div class="bar"><canvas id="card" width="160" height="160" style="image-rendering:pixelated;background:#2a2433;border-radius:8px"></canvas>
+  <canvas id="cardSmall" width="32" height="32" style="image-rendering:pixelated"></canvas></div>
+<script src="generate-sounds.js"></script>
+<script>
+  // the Reverse Card's picture, drawn by the same code that puts it in the pack (32 by 32, shown big and real size)
+  (() => {
+    const small = document.getElementById('cardSmall'), sctx = small.getContext('2d'), img = sctx.createImageData(32, 32);
+    for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) img.data.set(MythicSounds.cardPixel(x, y), (y * 32 + x) * 4);
+    sctx.putImageData(img, 0, 0);
+    const big = document.getElementById('card').getContext('2d');
+    big.imageSmoothingEnabled = false;
+    big.drawImage(small, 0, 0, 160, 160);
+  })();
+</script>
+<script>
+  const audio = new (window.AudioContext || window.webkitAudioContext)();
+  const made = {};
+  const pitch = document.getElementById('pitch'), volume = document.getElementById('volume');
+  pitch.oninput = () => { document.getElementById('pitchText').textContent = Number(pitch.value).toFixed(2); };
+
+  function play(key, take, button) {
+    audio.resume().catch(() => {});
+    const id = key + '#' + take;
+    const samples = made[id] || (made[id] = MythicSounds.render(key, take));
+    const buffer = audio.createBuffer(1, samples.length, MythicSounds.SR);
+    buffer.copyToChannel(samples, 0);
+    const source = audio.createBufferSource(), level = audio.createGain();
+    source.buffer = buffer;
+    source.playbackRate.value = Number(pitch.value);
+    level.gain.value = Number(volume.value);
+    source.connect(level).connect(audio.destination);
+    button.classList.add('playing');
+    source.onended = () => button.classList.remove('playing');
+    source.start();
+  }
+
+  const groups = {};
+  for (const key of MythicSounds.keys()) {
+    const group = key.split('.')[0];
+    (groups[group] = groups[group] || []).push(key);
+  }
+  const names = { block: 'Blocks and magic', entity: 'Creatures, blasts and hits', item: 'Items', ui: 'Menus' };
+  const list = document.getElementById('list');
+  let takes = 0;
+  for (const [group, keys] of Object.entries(groups)) {
+    const h = document.createElement('h2');
+    h.textContent = names[group] || group;
+    list.appendChild(h);
+    const grid = document.createElement('div');
+    grid.className = 'grid';
+    for (const key of keys) {
+      const count = MythicSounds.SOUNDS[key].opts.variants || 1;
+      for (let take = 0; take < count; take++) {
+        takes++;
+        const b = document.createElement('button');
+        b.textContent = key.slice(group.length + 1) + (count > 1 ? ' (' + (take + 1) + ')' : '');
+        b.title = 'mythicpowers:' + key;
+        b.onclick = () => play(key, take, b);
+        grid.appendChild(b);
+      }
+    }
+    list.appendChild(grid);
+  }
+  document.getElementById('count').textContent = MythicSounds.keys().length + ' sounds, ' + takes + ' takes';
+</script>
+</body>
+</html>

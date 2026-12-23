@@ -1,0 +1,24 @@
+name: MythicPowers
+version: '2.11.0'
+main: com.mythicpowers.MythicPowers
+api-version: '1.21'
+description: Roll one of 30 mythic powers, each with 2 abilities and an ultimate that no other power has, its own 3D orb, fully custom visual effects, its own sounds and a character of its own (the rarer it is, the prouder). Plays on every Java version (with ViaVersion) and on Bedrock (with Geyser).
+authors: [MythicPowers]
+# Load after Multiverse-Core so its worlds exist when MythicPowers starts, after Geyser and Floodgate, which say who
+# plays on Bedrock, and after ViaVersion, which says which Java version each player has (MythicPowers adapts its keys,
+# icons, effects and roll to their game). Works fine without any of them.
+softdepend: [Multiverse-Core, Geyser-Spigot, floodgate, ViaVersion]
+
+commands:
+  power:
+    description: Open your power menu and manage powers.
+    usage: /power [help|info|list|cast|keybinds|trust|untrust|trusted|hud|orbs|particles|pack|version|roll|recipe|stats|top|reroll|set|reset|resetcd|kills|reload|settings|givecard|config|plugin]
+    aliases: [powers, mythic, mp]
+
+permissions:
+  mythicpowers.use:
+    description: Use powers and the power menu.
+    default: true
+  mythicpowers.admin:
+    description: Reroll, set and reset powers, reload config, turn powers on/off per world or for the whole server (/power plugin).
+    default: op

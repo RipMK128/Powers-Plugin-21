@@ -1,0 +1,947 @@
+MythicPowers - how to build and update it on GitHub
+===================================================
+
+This folder has the newest MythicPowers code (version 2.11.0), including:
+- 2.11.0: the VoidBorn rarity is back, with Void and Eclipse in it.
+  * In 2.10 they were called Oblivion and Solaris and were Mythic. Now they have their own names and their own rarity again.
+  * 1 roll in 100 is VoidBorn, like before: about 1 in 200 for each of the two. To change it: /power config > Rarity Weights > VoidBorn.
+  * They keep their new abilities of 2.10. How hard they hit and how fast they recharge didn't change.
+  * The big title for the whole server is only for VoidBorn rolls again.
+  * Whoever has one of them keeps it, with all their kills, and is told its name once.
+  config.yml changes over by itself (config-version 63), and what you had changed about the two stays. If it was a file of 2.10, a copy
+  of it is kept as config-before-2.11.yml. The resource pack and the build file (main.yml) didn't change.
+- 2.10.1: a hunt for bugs in 2.10.0.
+  * Somebody whom an ability hides (Between Worlds, Crimson Hunt, Swarm of Bats, Burning Sky, Bifrost, Live Wire) also vanished from the
+    player list (TAB), as if they had left the server. Now they stay in it.
+  * Abilities aimed at water happened at the bottom of the lake. Now they stand on the water and hit whoever swims there.
+  * In /power, Geode's first ability was written SHAT-TERSTAR, and a few long names touched the edge of their card.
+  * Animals and villagers in somebody's claim can't be dragged out of it with abilities.
+  * Save Point doesn't put anybody into a block that was built there in the meantime.
+  * If anything ever goes wrong while an ability begins, it still has its cooldown, nothing of it stays behind, and nobody stays invisible.
+  config.yml, the resource pack and the build file (main.yml) didn't change.
+- 2.10.0: 90 new abilities, and two powers have new names.
+  * Every power has two new abilities and a new ultimate, and no two of the ninety are alike. (Until now many powers shared the
+    same ones in other colours.) They are all in the README under "The 90 abilities", and in the game in /power and /power list.
+  * How hard they hit and how fast they recharge didn't change.
+  * Void is called Oblivion, and Eclipse is called Solaris (until 2.11.0). Both are Mythic, and the VoidBorn rarity is gone. Whoever has one
+    of them keeps it, with all their kills, and is told the new name once.
+  * The two are as likely as every other Mythic power now: about 1 roll in 260 each (it was 1 in 200).
+  * Their abilities look the grandest of all, and their ultimates turn day into night for everybody within 80 blocks (only what
+    these players see). To turn the night off: vfx.dark-sky: false.
+  * Every Mythic roll is shown to the whole server with a big title (until now only Void and Eclipse).
+  * Nobody takes fall damage anymore because an ability threw or lifted them, and nobody is kicked for flying ("Flying is not enabled
+    on this server") while an ability holds them in the air.
+  * Players in a place where another plugin protects them (a spawn, a claim) aren't pulled or held there, not even for a moment.
+  * The server draws its pictures faster when it starts.
+  * The old list of abilities to choose from (choices in config.yml, off since 1.34.0) is gone.
+  config.yml changes over by itself (config-version 62): the two folders get their new names, and how hard ability 1, ability 2 and
+  the ultimate hit stays, also where you had changed it. A copy of your old file is kept as config-before-2.10.yml. Players' games
+  download the resource pack once more (about 6 MB now). The build file (main.yml) didn't change.
+- 2.9.4: every power has the same cooldowns.
+  * Ability 1: 15 seconds. Ability 2: 30 seconds. The ultimate: 100 seconds.
+  * Do you want to change them? They are three numbers for all powers: /power config > Abilities, or abilities: in config.yml.
+  * Only for one ability: /power config > Powers > the power > Abilities > the ability > Cooldown.
+  config.yml changes over by itself (config-version 61). If you had picked cooldowns yourself, the old file is kept as
+  config-before-2.9.4.yml. The resource pack and the build file (main.yml) didn't change.
+- 2.9.3: the light around players is back, exactly like in 2.9.0.
+  * Specks, sparks, rings and lightning float around everybody again (Void, Eclipse and Starfall have the most), and the orb leaves
+    its stream of light behind it.
+  * Whoever doesn't want them types /power particles off, and /power orbs off for the orb. What a player chose in 2.9.2 stays.
+  * For the whole server: vfx.ambient-particles: false in config.yml (then /power particles on is for whoever wants them).
+  config.yml changes over by itself (config-version 60). The resource pack and the build file (main.yml) didn't change.
+- 2.9.2: every player chooses whether they have an orb and particles around them.
+  * /power orbs on or /power orbs off: the orb at your side. Off = nobody sees one around you.
+  * /power particles on or /power particles off: the light that floats around you. (Abilities always look the same.)
+  * Both are in the /power menu too: click the orb, or the switch next to the one of the skill bar. They stay when a player logs out.
+  * Until a player chooses, they have their orb and no particles (since 2.9.3 they have both).
+  * /power orb (your orb only in your own view or not) is /power orbs view now, or a right-click on the orb.
+  * /power hud on and /power hud off do what they say. (Until now both only changed it over.)
+  config.yml only gets new explanations (config-version 59). The resource pack and the build file (main.yml) didn't change.
+- 2.9.1: no more light around players (2.9.3 brought it back).
+  * Specks, sparks, rings and lightning no longer float around somebody who casts nothing (Void, Eclipse and Starfall had the most),
+    and the orb no longer leaves a stream of light behind it. Only the orb is left.
+  * Abilities and ultimates look the same as before.
+  config.yml changes over by itself (config-version 58). The resource pack and the build file (main.yml) didn't change.
+- 2.9.0: 30 powers instead of 50.
+  * Out are the twenty that 1.40.0 had added: Spore, Hive, Forge, Reef, Crow, Lodestone, Puppeteer, Sandman, Wisp, Ooze, Valkyrie,
+    Siren, Minotaur, Wendigo, Clockwork, Leviathan, Cerberus, Gryphon, Behemoth and Manticore.
+  * A player who had one of them gets a new power for free the next time they join, and keeps all their kills.
+  * Every rarity is as likely as before. (With fewer powers a Mythic one would have been almost twice as likely, so the numbers
+    under rarity-weights in config.yml go up by themselves. Numbers you had changed count too.)
+  * All powers fit on one page of the Codex, and the resource pack is about a megabyte smaller.
+  config.yml changes over by itself (config-version 57), and a copy of your old one is kept as config-before-2.9.yml. Players' games
+  download the resource pack once more. The build file (main.yml) didn't change.
+- 2.8.1: a hunt for bugs in 2.8.0. The important one: the names over other players' heads are back.
+  * The orb rode on every player in everybody's game, and Minecraft hides the name of somebody whom something rides. Now it only
+    rides on you in your own game. Everybody else sees it move exactly like you, without riding.
+  * Wings, shields and the signs over marked players stay with somebody who runs (they were a little ahead of them).
+  * With your own download link for the resource pack (sounds.url) and an older pack behind it, everybody saw only dust. Now
+    effects are made of flat light there until you upload the new pack.
+  * Who has no resource pack sees effects as coloured dust also when vfx.other-versions-particles is off (they saw nothing).
+  * The hooded figure who deals the cards leaves with a sound of the plugin's own, not one of Minecraft's.
+  * Spikes, fire and lightning around an ultimate stand on the ground also where it isn't flat.
+  * An ability that you gave a name with signs like & or ! in config.yml looks right on its card in /power.
+  * /power orb says so when the server has no orbs.
+  * This guide had the wrong name of this folder in a few places.
+- 2.8.0: real light, dark sounds, and an orb that never leaves you.
+  * Effects are made of drawn light instead of flat coloured squares: explosions, lightning, shock waves, magic circles,
+    tornadoes, portals, wings, and sparks in the shape of each power (flames, snowflakes, skulls, feathers...). Spikes, fire
+    or bony hands come out of the ground. Every ultimate shows something of its power (wings that beat, a wraith, an eye in
+    the sky...), and a skull or a wraith rises out of whoever dies to a power.
+  * It takes less than half as many entities as before, so it is lighter for the server and for everybody's game.
+  * All 114 sounds are new: made with models of real throats, bones, iron, stone, storms and caves. Darker, scarier, and less
+    like a computer.
+  * The orb at your side rides on you now: it doesn't lag behind anymore and it doesn't disappear. You also see it yourself, in
+    the corner of your view. Who doesn't want that types /power orb (or clicks the orb in /power).
+  * The Cards of Fate are bigger, drawn cards with an eye on their back, and a hooded figure deals them.
+  * /power is a real screen: your power's magic circle, and a card for every ability with its name and key. Locked ones are in
+    chains and say how many kills they still take.
+  * The ring around the orb on the skill bar fills up until your next unlock. When you cast, the damage it does is counted next
+    to its name, and you hear a dull thud when you hit. Damage numbers jump out, the harder the hit the bigger.
+  * Players without the resource pack see the new effects as coloured particles. vfx.real-light: false in config.yml brings
+    the old flat look back for everybody.
+  config.yml gets the new settings by itself (config-version 56). Players' games download the resource pack once more (it is
+  about 5 MB now). The server takes about a second longer to start, because it draws the pictures then.
+  The build file (main.yml) didn't change. The build on GitHub takes a minute or two longer, because the sounds are more work.
+- 2.7.0: a new skill bar, dark menus, and a long list of fixed bugs.
+  * The skill bar above the hotbar: your orb and a tile for every ability with its icon. While one recharges, a shadow turns
+    away like the hand of a clock with the seconds in the middle. A ready ultimate is gold, with a light running around it. A
+    locked one has a padlock and your kills (3/20). A key pressed too early makes its tile red and shakes it. When you cast,
+    the ability's name is next to the bar for a moment.
+  * The bar never jumps and nothing covers it anymore. Someone's ultimate, your kills and meteors are in a bar at the top of
+    the screen instead.
+  * Your keys are under the tiles, with the names from your own game (mouse button 4 is B4). /power hud keys hides them.
+  * /power and every other menu are dark panels that look like the skill bar.
+  * /power info <power> shows any power. Commands say exactly what is wrong when you mistype something.
+  * For all of this players need the resource pack and Java 1.20 or newer (Bedrock: no). Everybody else has the bar in text
+    and the grey menus. In config.yml, hud.style: compact and hud.menus: false bring the old looks back for everybody.
+  Bugs that are gone:
+  * Fast shots and thrown blades flew through walls that are one block thick.
+  * A blink could end half inside a wall, and a rewind in blocks that somebody had put there in the meantime.
+  * Coming down from an ultimate high up, players hung in the air as if they were stuck. Now they can steer.
+  * A vortex, a tornado, a cage, a wall and a leash moved players who can't be hurt where they are (a spawn or a claim of
+    another plugin).
+  * Light on the ground floated over slabs and carpets, and was hidden under snow.
+  * The Reverse Card was gone when its player left (or the server stopped) right after using it, and it was used up when
+    they only wanted to open a chest or a door. Picking a card with one in your hand said "You're already rolling!".
+  * A roll began behind the "You died!" screen. Clicking a villager, a horse or an item frame during a roll did something.
+    Teleported away from the classic wheel, a player stood frozen until it stopped.
+  * Leaving and coming back ended a silence.
+  * After a /reload the items of a menu that was open could be taken out.
+  * Who joined in the first second after a start got the resource pack twice.
+  * Spectators saw the bar, and after a reroll every ability flashed.
+  config.yml gets the new settings by itself (config-version 55). Players' games download the resource pack once more.
+  The build file (main.yml) didn't change.
+- 2.6.0: a power only speaks when you get it.
+  * When a player gets a power (a roll, a reroll or /power set), it still says what it thinks of that, in the chat and on
+    the screen. The rarer it is, the prouder. That is all it says.
+  * The Common powers were humble until now ("I'm only a Common..."). They are proud too now, in their small way.
+  * /chat, /power chat and talking to a power out loud (2.5.0) are gone, so MythicPowers doesn't need Simple Voice Chat. Did
+    your server run 2.5.0 with it? Then you can delete the folder plugins/MythicPowers/speech (67 MB).
+  * The chat section in config.yml is called first-words now. It changes over by itself, with what you had set
+    (config-version 54).
+  * Upload the whole folder as always. Files that were taken out don't have to be deleted on GitHub: the build leaves old
+    copies of them out (the list is in pom.xml).
+  The build file (main.yml) didn't change.
+- 2.5.0: ascending is gone: no souls, no forms with wings and gifts, no last blast and no /power ascend. Kill streaks, mastery,
+  /power stats and /power top stay. The build file didn't change.
+- 2.4.0: only the VoidBorn powers have a passive now.
+  * Void and Eclipse give Fire Resistance II, Strength II, Speed II and Dolphin's Grace II, for as long as you have them.
+  * The other 48 powers have no passive effect at all: no healing, no shorter cooldowns, no "no fall damage", nothing.
+  * Your server's config.yml changes over by itself the first time it starts with this version (config-version 51).
+  * After a teleport or a leap nobody takes fall damage until they land. (Some powers had their passive for that.)
+  * Good to know: in Minecraft, Fire Resistance II and Dolphin's Grace II do exactly the same as level I, and Bedrock
+    Edition has no Dolphin's Grace at all (the other three work there). The inventory (E) lists the effects; there are no
+    icons and no particles.
+  The build file didn't change.
+- 2.3.1: bug fixes.
+  * Warnings above the hotbar (silenced, low health, meteors, someone's ultimate) stay long enough to read.
+  * A player who leaves a cage or a leap by a teleport or a portal is no longer thrown around.
+  * Rewind can't take a player back to before their death, and a death that another plugin cancels is no kill.
+  * Statistics are always saved when the server stops.
+  * After "type a value in chat", opening a menu again stops the waiting, so your next chat line is just chat.
+  * A power always answers a serious message, even before its first words.
+- 2.3.0: the powers speak. (You could also talk to them with /chat, until 2.6.0 took that out again.)
+  * Each of the 50 powers has its own personality, and the rarer it is, the prouder it is.
+  * When a player gets a power (a roll, a reroll or /power set), it says what it thinks of that, in the chat and on the
+    screen. A Mythic: "So THIS is the mortal who gets my power."
+  * The folders MythicPowers/src/main/resources/chat and MythicPowers/src/main/java/com/mythicpowers/chat have to be on
+    GitHub. Upload the whole folder as always and they are there.
+  The build file didn't change. config.yml gets the new settings by itself.
+- 2.2.1: the orbs that abilities make don't spin anymore either:
+  * A shot points where it flies, also when it bends towards someone, and a falling one comes down front first.
+  * A thrown blade turns around once at the end of its way and comes back pointing at you. Blades that circle you fly
+    front first.
+  * An orb that stays in one place (a vortex, a totem, Void's black hole) points the way you looked. Eclipse's black sun
+    looks straight down at everyone below it.
+  The light around them still moves, and so does the roll. The build file and config.yml didn't change.
+- 2.2.0: one orb instead of three. Your power's orb floats at your left side, about as big as a head. It doesn't spin and
+  doesn't circle you anymore: it points the way you look.
+  * A cast throws it forward for a moment, and it pops (with the soft chime) when an ability is ready again.
+  * Look at it with F5: in first person it is just out of view.
+  * See it before building: open MythicPowers/sounds/orbs.html in your browser. "In the game" at the top shows a player
+    with the orb of any power.
+  * New settings: vfx.aura-orb-side (left or right), vfx.aura-orb-height, and vfx.aura-orb-style (circle brings the old
+    circling orbs back). vfx.aura-orb-size goes from 0.34 to 0.65 by itself, only if you never changed it.
+  The build file didn't change. config.yml gets the new settings by itself (config-version 49).
+- 2.1.0: no more Minecraft heads. Every power has its own 3D orb now, made only for MythicPowers: Void a black hole with
+  a swirling ring of light, Odinson a thunder hammer, Fenrir a wolf's head in a broken chain, Seraph an eye with six
+  burning wings, Vampire a drop of blood on bat wings... 50 of them, and most of them move. Every ability type and every
+  menu button has its own drawn icon too. They show everywhere the heads were: the orbs around players, shots, rolls,
+  menus, the bar above the hotbar and chat.
+  * See them all before building: open MythicPowers/sounds/orbs.html in your browser.
+  * They come in the MythicPowers Resource Pack, together with the sounds, so players must say yes to it when they join.
+    Until they have it, an orb is a small star in the power's colour (never a head). A player's first roll waits up to
+    a minute for the pack, so they see it with the real orbs.
+  * The pack goes through the game's own port now (sounds.game-port): whoever can join can also download it, so port 8164
+    doesn't have to be open anymore, and a private repository is no problem. If one way doesn't work for a player, the
+    plugin tries the next one by itself.
+  * /power pack (it was /power sounds, which still works) sends the pack again; admins also see who has it and how.
+  * Bedrock players see pictures of the orbs in menus and in text. Restart the server once more after updating: Geyser
+    only reads new packs when it starts.
+  * The orbs around players are a little bigger, so you can see what they are (vfx.aura-orb-size 0.34, it was 0.28; only
+    if you never changed it).
+  * New files that have to be on GitHub: MythicPowers/sounds/orbs.html, MythicPowers/sounds/orbs.js and
+    MythicPowers/src/main/java/com/mythicpowers/fx/GamePort.java. Upload the whole folder as always and they are there.
+    (sounds/orbs-designs.js is an empty leftover: you can delete it.)
+  The build file didn't change. config.yml gets the new settings by itself (config-version 48).
+- 2.0.0 "Ascension" (2.5.0 took ascending out again): the biggest update so far. Fight to fill your souls (the damage you deal and take, and your
+  kills). Then hold Sneak still for a moment (or type /power ascend) and you ascend into your power's form: wings, a
+  crown and a sigil of light for 20 seconds, with a gift of its own and one last blast at the end. Also new: kill
+  streaks (everyone is told), mastery of each power (its wings grow with it), the /power stats and /power top
+  commands, a souls meter on the bar above the hotbar, and the ascension, streaks and mastery sections in config.yml.
+  IMPORTANT: make the repository PRIVATE before you upload this (see "KEEP THE REPOSITORY PRIVATE" below).
+- 1.47.0: even better sounds. The echo of every sound is a real-sounding room now (the old one could ring like a
+  metal tube). Creature voices and choirs come from a model of real vocal folds and a full throat, so they sound
+  like breath forced through flesh instead of a buzzing machine. Shots, throws and launches really fly away from you
+  and swoops and charges rush past with their pitch dropping, like a passing car. And every power's cast and hit
+  sounds have three different takes, so the same ability never sounds exactly the same twice in a row. The sound pack
+  is bigger because of the extra takes. No config.yml changes.
+- 1.46.0: every sound is darker, heavier and scarier, and less like a computer made it. Magic no longer glitters or
+  tinkles: it crackles like embers and whispers. Fanfares and level-ups are war horns and drums in a minor key, bells
+  are deep old bells, the creature voices drift and croak like real throats, and the choirs sound like a choir in a
+  crypt. The roll's climbs, fanfares and chords are in a minor key now too. The build makes the new sounds by itself;
+  players download the new pack when they join. No config.yml changes.
+- 1.45.5: bug fixes from a check of the whole plugin. If a roll's show broke while starting, the player stayed
+  "rolling" until they left (stuck in place, no powers, no damage): now they get their new power at once and the
+  console says what broke. Swap no longer pulls players out of spawn or a claim where they can't be hurt: they are
+  hit first, and nobody moves unless that hit counts. One player's error no longer stops the orbs and the bar above
+  the hotbar for everyone else (it is written to the console once). Key taps started in one world no longer cast in
+  the next one. No config.yml changes.
+- 1.45.4: the orbs around a player all look the same: the same size, light and path, whatever their abilities are
+  doing. (A recharging orb used to shrink, go dark and sink, and a ready ultimate's orb was bigger, so three orbs
+  looked like three different things.) An orb only pops for a moment when its ability is ready again, and the orbs
+  leave light behind them only while the player runs or flies. Still seeing glowing outlines on the orbs? Then the
+  server still runs a version from before 1.45.0: put the new jar in and restart.
+- 1.45.3: Bedrock players see the Reverse Card's picture too. The picture is in the Bedrock pack, and the plugin
+  puts a small mapping file (mythicpowers.json) in Geyser's custom_mappings folder that tells Geyser to show it.
+  Restart the server once after updating: Geyser only reads new packs and mappings when it starts. If a Bedrock
+  player still sees plain paper after that, check Geyser's config.yml: enable-custom-content must be true.
+  Geyser on your proxy instead? Copy plugins/MythicPowers/MythicPowers-Geyser-Mappings.json into the proxy's
+  Geyser custom_mappings folder (name it mythicpowers.json), next to the Bedrock pack in its packs folder.
+  The build file didn't change.
+- 1.45.2: the Reverse Card has its own picture: a red reverse card (a red card in a white border with a tilted
+  white oval and two red arrows pointing opposite ways), in the MythicPowers Resource Pack next to the sounds.
+  It shows on every Java version from 1.20 on; without the pack (and on Bedrock until 1.45.3) the card is plain paper.
+  Cards players already have get the picture the next time they join. Your config switches it on by itself
+  (reroll-card.custom-model-data: 7140; 0 = plain paper). See it before building: open
+  MythicPowers/sounds/preview.html in your browser (it's at the bottom). The build file didn't change.
+- 1.45.1: the Cards of Fate look a little better. Every card's back has a gold diamond around its star, like a
+  medallion, and a soft light follows the card you look at. Behind your picked card the light takes each
+  rarity's colour as its back climbs, brighter every step, and flares when it turns over. The website's
+  cards got the same diamond and glow. The build file didn't change since 1.41.0.
+- 1.45.0: fixes and better sounds.
+  * Void has 3 orbs like every other power (it had 6), and no orb glows anymore. They still light up when their
+    ability is ready. vfx.aura-orb-glow: true brings the glowing outline back.
+  * Eclipse's ultimate (Dying Star) uses Eclipse's own orb blown up huge and turning, like Void's ultimate,
+    instead of the flat black ball.
+  * Every sound is deeper and heavier: no more tiny high tinkles, chirps and squeaks. The chime when an ability is
+    ready, the crystal and bell sounds and the fanfares are one or two octaves lower, the clicks and ticks are
+    solid, and the water, slime, bee and ghost sounds are now hits, whooshes and growls instead of cute noises.
+    Every sound also comes out darker and fuller. Hear them before building: open MythicPowers/sounds/preview.html
+    in your browser. Java players get the new sounds right away; Bedrock players after the server restarts a
+    second time (Geyser loads its packs before MythicPowers puts the new one in its folder).
+  The build file didn't change since 1.41.0.
+- 1.44.0: a new roll, the Cards of Fate (roll.style: cards), is the default.
+  * A deck of five gold-edged cards appears in front of the player, riffles twice and deals itself out face down
+    into a fan. The card the player looks at comes up toward them; a click picks it (after 10 seconds the one
+    they look at is picked; roll.interactive: false makes a light run along the cards and stop on one).
+  * The picked card comes to the front and trembles, its back lights up through the rarities to its own, and it
+    turns over to show the power, with a fanfare and the odds. Then the other cards turn over to show what else
+    was there, often a rarer power right beside it ("so close"). Then the same reveal as the reel.
+  * The picked card always holds the power that was rolled (decided before the deal, like every roll).
+  * Bedrock and old Java players get the cards on their screen: turn the head left or right to light a card,
+    click to pick it.
+  * Your server switches from the reel to the cards once when 1.44.0 first starts (only if roll.style was still
+    reel). Want the reel back? Set roll.style: reel in config.yml (or in the /power settings menu).
+  * The website deals the cards too, with a switch to try the reel.
+  The build file didn't change since 1.41.0.
+- 1.43.0: the Reel of Fate (the roll) became a slot machine you play.
+  * A golden lever stands beside the window: click to pull it and the reel races off (it pulls itself after
+    3 seconds). Click again to stop it: the brake comes down and it slows down onto your power (it stops by
+    itself after 4 seconds). The power is still decided before the roll starts; the click only picks when it
+    slows down. roll.interactive: false makes it play by itself again.
+  * Marquee bulbs run round the window like a casino sign, racing with the reel and taking the colour of the
+    card under the marker once it is slow. A drumroll joins the heartbeat in the last stretch, and every Epic
+    or rarer card that crawls past rings out with a flash.
+  * So close: when a rarer power sits right after yours, the reel creeps toward it, almost ticks over, holds
+    with a heartbeat... and falls back.
+  * The rarity climb: in the middle, the card powers up through the rarities, grey, blue, purple, gold, red,
+    violet, until it reaches its own (the rarer, the longer the climb), a chime higher every step.
+  * The reveal: the power's name flies together letter by letter with crystal clicks and a shine runs across it,
+    confetti of light rains down, Legendary and up get a golden shower around the player, VoidBorn shatters the
+    window.
+  * Bedrock and old Java (the roll on the screen) get the rarity climb and "so close" too.
+  * A new look: every card is a dark face in a bright rim of its rarity's colour (Legendary and up shimmer), the
+    cards smear sideways at speed (motion blur), the window glows violet like neon, the middle slot is lit gold,
+    a gem sits on each corner and a "REEL OF FATE" sign with a running shine hangs over it (it names each rarity
+    during the climb). Rays of light turn behind your power when it is revealed. The website's reel got the same.
+  The build file didn't change since 1.41.0.
+- 1.42.0: MythicPowers works for players on every Minecraft version. The server stays on Paper 1.21.11; players on
+  other Java versions join through the ViaVersion plugin (plus ViaBackwards for older ones), Bedrock players
+  (phones, consoles, Windows) through Geyser and Floodgate. MythicPowers finds out which game each player has
+  (/power version tells them) and adapts to it:
+  * Keys: Bedrock and Java 1.8 have no swap-hands key (F), so they start with Sneak + Jump (ability 1), Jump twice
+    quickly (ability 2) and Sneak twice quickly (the ultimate): controls.bedrock-keys. They can change them in
+    /power keybinds like everyone. Bedrock players see key names as words (Sneak, Jump) everywhere.
+  * Effects: Bedrock and Java before 1.19.4 can't show MythicPowers' 3D effects (display entities). They don't get
+    them at all now; instead every effect near them (abilities, the orbs around players, the reveal) is drawn for
+    them as particles in the same colours (vfx.other-versions-particles, vfx.other-versions-particle-limit), and
+    their roll plays on the screen like a slot machine before the normal reveal.
+  * Icons: Bedrock and Java before 1.21.9 can't show the little head icons in text (the bar above the hotbar, chat):
+    they see each power's symbol instead.
+  * New command: /power version (admins: /power version <player>, or without a name everyone it adapts to).
+  The build file didn't change since 1.41.0.
+- 1.41.0: MythicPowers' own sounds. NEW BUILD FILE: replace .github/workflows/main.yml (see "Build file" at the end),
+  or the jar is built without its sounds and plays Minecraft's.
+  * Every sound the plugin makes is its own now: all 114 of them (casts, hits, blasts, roars, the rolls, the orbs'
+    chime, menu clicks...), made from scratch while the jar is built. None is a Minecraft sound. The notes keep their
+    pitch, so the tunes in the rolls still play in key.
+  * Players get them in the "MythicPowers Resource Pack" (about 2 MB) when they join, and they must take it (sounds.required):
+    saying no sends them back to the server list, so nobody hears Minecraft's sounds. So that a pack nobody can
+    download can't lock everyone out, it only becomes required once it is known to work (the plugin found it on
+    GitHub, or one player got it). sounds.required: false lets players say no (then they hear Minecraft's sounds).
+  * Where players download the pack from: the GitHub build puts it on your Releases page next to the jar, and the
+    plugin sends players there (sounds.pack-host: auto; the repository must be public). If it isn't there, the server
+    sends it itself from TCP port 8164, which then has to be open like the game port (sounds.port).
+  * Every Minecraft version: the pack loads on every Java version from 1.20 on (players on other versions need
+    ViaVersion on your server to join at all), and Bedrock players (through Geyser) get a Bedrock version of it,
+    MythicPowers-Resource-Pack.mcpack. With Geyser on the same server it goes into Geyser's packs folder by itself
+    (Bedrock players get it after the next restart); with Geyser on a proxy, copy it there and set sounds.bedrock: on.
+  * Hear them all before building: open MythicPowers/sounds/preview.html in your browser and click any sound.
+  * New section in config.yml: sounds: (on, where the pack comes from, what the game asks, what players without it hear).
+  * The meteor ending of the Awakening throws a bolt of light now, not Minecraft lightning (its thunder is ours too).
+- 1.40.0: fewer Mythic powers, and 20 new powers (2.9.0 took these out again).
+  * Umbra is called Eclipse again and is back in VoidBorn next to Void (they share VoidBorn's 1%, about 1 in 200
+    each). Mythic has 6 powers now and is much rarer to roll (2.3% instead of 4.9%).
+  * Twenty brand-new powers, five each for Common (Spore, Hive, Forge, Reef, Crow), Rare (Lodestone, Puppeteer,
+    Sandman, Wisp, Ooze), Epic (Valkyrie, Siren, Minotaur, Wendigo, Clockwork) and Legendary (Leviathan, Cerberus,
+    Gryphon, Behemoth, Manticore). Each has 2 abilities and an ultimate, its own colours, sounds, head icon, orb
+    pattern and Awakening ending. 50 powers in total.
+  * Your config.yml moves Umbra's settings to Eclipse's by itself and gets the new powers' folders.
+- 1.39.0: missing an aimed ability now uses its cooldown.
+  * Abilities you aim at someone (Chain, Prison, Mark, Tether, Hook, Swap and Hex types, ultimates too) used to say
+    "No target in sight" and let you try again for free. Now a miss says "Missed", fizzles in front of you and the
+    cooldown starts. New setting abilities.cooldown-on-miss (true); false = misses cost nothing again.
+- 1.38.0: a new bar above the hotbar.
+  * For each ability: your key, the ability's own icon and a meter of ten pipes. A ready ability's meter glows in
+    your power's colours with a light running along it and flashes white the moment it comes back; a ready ultimate
+    turns gold with a shining READY. A recharging one fills up with the seconds left, a locked one shows a chain and
+    your kills (3/20), and while you're silenced one red meter drains away. Ashborn sees its rebirth at the end.
+  * hud.style: full adds your power's name and every ability's name; hud.style: classic brings back the old text bar.
+- 1.37.0: the orbs around players came alive.
+  * Every power flies its orbs in its own pattern (23 of them): Seraph a halo over your head, Zephyr and Djinn a little
+    tornado, Aeon a figure eight, Grimoire an atom, Pandora a buzzing swarm, Cipher a square grid, Void two rings
+    turning against each other... /power info, the power menu and the website say which one.
+  * Each orb is one of your abilities (orb 1 = ability 1, orb 2 = ability 2, orb 3 = the ultimate). While an ability
+    recharges, its orb is small, dark and low and slowly grows and lights up again; when it's ready it pops back with
+    a soft chime only you hear. A locked ability's orb sleeps until you unlock it, a ready ultimate's orb is bigger
+    and its glow shimmers. New settings: vfx.aura-orb-cooldowns and vfx.aura-orb-chime (both on).
+  * Casting flares the orbs out, an ultimate whirls them up. They fly out of you when they appear, tuck in while you
+    sneak, leave light behind them while you run, and keep up with you when you sprint or fly.
+- 1.36.0: a brand-new roll, the Reel of Fate (roll.style: reel, now the default).
+  * A dark window opens in front of the player with a golden marker in the middle, and a reel of power cards pops
+    in: every card is a power's icon on a back in its rarity's colour (grey, blue, purple, gold, red, violet). The
+    reel is made with the real chances, so most cards are Common and VoidBorn hardly ever flies past.
+  * The reel flies past the marker and slows down, ticking every time a card crosses it (higher as it slows). In the
+    last stretch a heartbeat joins in and the card under the marker shows its name. It stops somewhere on a card,
+    and often a rarer power sits right after it ("so close"). How long it spins has nothing to do with the result.
+  * A breath, then the card slides under the marker with a clunk and lights up in its rarity's colour, with a little
+    fanfare and its odds ("1 in 13"). The other cards drop out of the reel, the power grows under its rarity, fireworks
+    go off (more for rarer ones), from Legendary up a pillar of light and a dark sky, its abilities sink into it and
+    it flies into the player.
+  * Your config.yml switches to the reel by itself if it still had the old default (awakening). roll.style:
+    awakening brings the Awakening back, and wheel the classic wheel. Sneaking still skips.
+  * The website (power-guide.html) has the reel too: Spin the reel shows how it works with the real chances.
+- 1.35.0: abilities give no potion effects either (new setting effects.potion-effects, off).
+  * Nobody hit by an ability gets Slowness, Root, Blindness, Darkness, Wither, Poison, Weakness, Nausea or Glowing.
+    Abilities still hit hard, burn, freeze (frostbite), launch, pull, steal life and silence, and Levitation now lifts
+    them into the air instead of giving the effect. A random curse picks between fire, frost, a lift and a launch.
+  * The caster gets no effects either: Barrier and Frenzy give no Resistance, Speed or Strength, but they still take
+    their share off every hit (Barrier 40%, Frenzy 20%) and a Frenzy still makes your melee hits 1.5 hearts stronger.
+    A Decoy (Wraith's Hollow Twin) no longer turns you invisible. Ultimates that lift you into the sky (Void, Starfall,
+    Umbra and the cataclysms) let you float down without Slow Falling, and you take no fall damage.
+  * No Speed burst at low health, and no Darkness during Void's roll or its ultimate.
+  * The descriptions of the abilities players use don't promise those effects anymore.
+- 1.34.0: simpler powers, and the old names are back.
+  * No more choosing abilities: every power has 2 abilities and an ultimate again (the ones it had before 1.29),
+    and the "Choose an ability" menu, /power choose and the lists of every ability are gone. (The switch is still
+    there for admins: choices.enabled, now off. Your config.yml turns it off by itself.)
+  * No potion effects from powers: no passive gives Speed, Strength, Resistance, Night Vision or any other effect
+    (new setting passives.potion-effects, off). Passives that were only effects do nothing now and aren't shown;
+    the others keep the rest (no fall damage, healing on kills, rebirth, shorter cooldowns, poison immunity).
+    Bramble's sunlight heals straight away instead of giving Regeneration.
+  * The ??? rarity is called VoidBorn, and Erebus is called Void again. Its config.yml folder is powers.void again,
+    and roll.erebus-intro and vfx.erebus-extra-sparks-per-tick are roll.void-intro and vfx.void-extra-sparks-per-tick
+    (your numbers move over by themselves). "erebus" still works in commands.
+  * The black hole that floated over a Void player's head is gone, and so are the black holes that opened over
+    their head on every cast.
+- 1.33.0: an even better roll (the Awakening).
+  * Every power has its own ending now: while the circle turns, the other powers are knocked out in the rolled power's
+    style. Lightning strikes them (Odinson, Volt, Tengu, Seraph), they burn to ash (Ember, Ashborn, Drakon), freeze
+    and shatter (Glacier, Geode, Aeon), are blown away (Zephyr, Djinn, Torrent), wither (Miasma, Reaper, Nightfall,
+    Wraith), are dragged into the soul (Graviton, Fenrir, Vampire), glitch out of existence (Cipher, Echo, Grimoire),
+    are pulled under by vines (Bramble), melt in acid (Alchemist) or are smashed by a spike of stone (Tremor). Pandora
+    picks a different one every time. Erebus, Starfall and Umbra keep their own big endings.
+  * Fireworks of light: when the rarity is found (from Rare up: 1 for Rare, up to 8 for ???) and when the power is
+    yours (2 for Common, up to 10 for ???). Balls, rings and willows of light in the power's and rarity's colours,
+    with real firework sounds. They are light effects, not rockets, so they hurt nobody.
+  * The power's abilities: after the roll every ability it has to choose from (8, Erebus 10) circles it with the icon
+    of its type, the ultimates bigger and glowing, then they sink into it one by one, each a note higher.
+  * Music: the rarity is announced with a little fanfare (2 notes for Common, 7 for ???) and "1 in 13"-style odds,
+    the roulette ticks faster and higher as powers are knocked out, and the power is yours on a big major chord.
+  * Fixed: the name under the turning circle (which power the arrow points at) was under the ground. It is inside
+    the circle now, and moves over it once the power is chosen.
+  * New settings: roll.signature-endings and roll.fireworks (both on). Your config.yml gets them by itself.
+- 1.32.0: ten new powers, two of every rarity from Common to Mythic, so there are 30 (242 abilities to choose from).
+  * Common: Bramble (thorns and roots; heals in sunlight) and Torrent (water: jets, waves and whirlpools).
+  * Rare: Miasma (poison clouds and plague; immune to poison) and Volt (electricity: arcing bolts and a tesla tower).
+  * Epic: Echo (the deep dark: sonic booms and darkness) and Alchemist (acid flasks, curses and elixirs).
+  * Legendary: Drakon (an End dragon: dragonfire breath, wing gusts and dives) and Reaper (a scythe, death marks and
+    soul chains; heals on every kill).
+  * Mythic: Fenrir (the great wolf: pounces, bites and a howl that breaks enemies) and Djinn (sand, smoke and wishes:
+    vanishing, swapping places and random curses; shorter cooldowns).
+  * Like every power, each has 5 abilities and 3 ultimates to choose from (no two of the same type), a passive, its own
+    colours, sounds, runes and a custom head, and hits as hard as its rarity (the 1.31.0 damage).
+  * Rolls: each rarity keeps its weight per power, so every rarity comes up about as often as before; each Mythic
+    power is now 0.7% of rolls (it was 1.1%) because there are 7 of them. Your config.yml gets their settings by itself.
+- 1.31.0: strong damage for an SMP where everyone wears netherite, for every power (Erebus too).
+  * Every power hits hard: one hit does Common 4 hearts, Rare 4.2, Epic 4.4, Legendary 4.6, Mythic 4.8 and Erebus 5
+    (still the strongest). An ultimate does 1 heart more. (Before: Common 3 up to Mythic 4.2 and Erebus 5.)
+  * No more tickles: every hit of every ability does at least 1 heart (abilities that keep hitting, like fields, auras,
+    rays and vortexes, did as little as half a heart a hit), and they hit harder over their whole duration.
+  * It all goes straight through netherite, Protection IV, potions, beacons and golden apples: a player in full
+    netherite takes exactly the damage in the list. Only a power's own Barrier or Frenzy lowers it while it is up
+    (they say "you take less damage", and now that counts against abilities too). New setting:
+    damage.resistance-protects (true = every Resistance effect lowers ability damage, like in vanilla).
+  * Still no one-shots: one ability never takes more than 7 hearts from a player (damage.max-per-cast), but two can kill.
+  * Volleys (a fan of bolts) no longer do double damage up close: their bolts share 130% of a hit, like missiles.
+  * Your config.yml: every damage number you never changed moves to the new one the first time 1.31.0 starts. Any
+    number you changed yourself stays. (If you already ran the first 1.31.0 build, its softer numbers are fixed too.)
+- 1.30.0: turn all of MythicPowers on or off without deleting it from the plugins folder.
+  * /power plugin off  -> nobody can use powers: no rolls, abilities, passives, HUD, orbs or effects, and every key
+    does its normal Minecraft job. The plugin stays installed and everyone keeps their power, kills and picks.
+  * /power plugin on   -> everything comes back right away (passives, orbs, rolls for players without a power).
+  * /power plugin      -> shows whether it is on, with a [Turn on] / [Turn off] button.
+  * Also a big ON/OFF switch at the top of /power config (shift+click to turn it off, so it can't happen by
+    accident), and plugin.enabled at the top of config.yml. It stays the way you set it after a restart.
+  * Only admins (mythicpowers.admin) can switch it. While it is off, players get "MythicPowers is turned off"
+    when they type /power, and admins are reminded with a [Turn it on] button when they join.
+  * Your config.yml is tidied once: new settings used to be added at the very bottom (under every power), so
+    plugin: and 1.29.0's choices: are moved to where a new config.yml has them (plugin: at the top). Every number
+    and comment stays the same.
+  * The "Choose an ability" menu no longer pops up in worlds where powers are off (like a lobby): it waits until
+    the player goes to a world where powers work, the same way the roll does.
+- 1.29.0: players CHOOSE their abilities, and there are 100 new ones to choose from.
+  * Every power has 5 abilities and 3 ultimates now (Erebus 7 and 3): 162 in all, 100 of them new.
+    Every player still uses 3: ability 1, ability 2 and the ultimate.
+  * Right after the roll a "Choose an ability" menu opens: three cards side by side (orange, teal, pink), each with
+    the ability's type, name, a NEW badge for the new ones, what it does and its numbers. Click a card or press
+    1, 2 or 3 to pick it. When a kill unlocks ability 2 the menu opens again with 3 more, and when the ultimate
+    unlocks you pick 1 of the power's 3 ultimates. Closed it by mistake? /power choose (or pressing the empty
+    ability's key, or clicking it in /power) brings it back with the same 3 cards.
+  * Players who already had a power choose too: the menu opens a few seconds after they join.
+  * Erebus has 3 slots now like every power (it had 5). Its old abilities are all still there to choose from,
+    and an Erebus player's own keys for ability 1, ability 2 and the ultimate are kept.
+  * 8 new kinds of ability: Meteor (a warning circle, then one huge impact), Field (a zone on the ground that hurts
+    everyone in it; some follow you), Barrier (a shell around you: you take less damage, enemies are thrown off),
+    Hook (yank an enemy to you), Swap (trade places with an enemy), Volley (a fan of bolts), Hex (a curse that hurts
+    every second) and Frenzy (a burst, then you are faster, stronger and tougher for a while).
+  * New settings: choices.enabled (false = no choosing, every power keeps the abilities it had before),
+    choices.open-automatically, effects.barrier-resistance-level and effects.frenzy-speed-level / -strength-level /
+    -resistance-level. Admins: /power resetpicks <player>, or Server Settings -> Players -> a player -> Ability picks.
+  * Your config.yml keeps every number: the old abilities keep their numbers (powers.<name>.abilities.1 to 3, Erebus
+    1 to 5) and the new ones are added after them. Erebus's old 5-number unlock-kills list becomes "default".
+- 1.28.0: two changes.
+  * New setting: unlock.reset-kills-on-death (off by default). Turn it on in /power config -> Unlock (or in
+    config.yml) and a player who dies loses all their kills, so their abilities lock again until they earn the
+    kills back. Only deaths in worlds where powers are on count, and the player is told how many kills they lost.
+  * Umbra (Eclipse) and Starfall (StrikeDown) have 3 abilities like every Mythic power (they had 5).
+    Umbra: Burning Gaze, Moon's Maw and the ultimate Dying Star (Penumbra and Ring of Fire are gone).
+    Starfall: Skybrand, Meteor Mace and the ultimate Heavenfall (Bolt Rush and Cloudburst are gone).
+    The first start moves the abilities they kept to their new slot in config.yml with all your numbers, and their
+    unlock kills become the normal ones (ability 2 at 5 kills, the ultimate at 20) unless you had set your own.
+- 1.27.0: every ability and every passive has a new name too (what they do didn't change). For example Erebus:
+  Spear of Nothing, Starless Step, Hungering Shards, Unbeing and the ultimate Devourer of Stars (passive Primordial).
+  The README has the full list. The first start changes every ability name in config.yml that was still the old
+  default (a name you typed yourself stays), and passives.spellweaver-cooldown-reduction is now
+  passives.cooldown-reduction.
+- 1.26.0: every power has a new name, and a new top rarity called ???.
+  * New names: Void -> Erebus, StrikeDown -> Starfall, Eclipse -> Umbra, Chaos -> Pandora, Chrono -> Aeon,
+    Thor -> Odinson, Null -> Cipher, Phoenix -> Ashborn, Susanoo -> Tengu, Light -> Seraph, Dark -> Nightfall,
+    Gravity -> Graviton, Arcane -> Grimoire, Shadow -> Wraith, Blood -> Vampire, Crystal -> Geode, Inferno -> Ember,
+    Frost -> Glacier, Terra -> Tremor, Gale -> Zephyr.
+  * The Voidborn rarity is now called ??? and only Erebus (Void) is in it, with a straight 1% chance: 1 roll in 100
+    lands on ???, whatever the other weights are (rarity-weights.SECRET in config.yml, a percent from 0 to 100).
+  * Umbra (Eclipse) and Starfall (StrikeDown) are Mythic now. They keep their 5 abilities, ultimates and effects but
+    roll and hit like Mythic powers. Starfall's first three abilities shared their types with Pandora and Odinson, so
+    they are new: Lightning Brand (mark), Thunder Charge (dash) and Heaven's Mace (cone).
+  * Players keep their power (someone who had Void has Erebus and is told once when they join), and commands still
+    take the old names. The first start keeps a copy of config.yml as config-before-1.26.yml, then moves every
+    power's folder to its new name with all your numbers (powers.void -> powers.erebus...), and renames
+    roll.void-intro / strikedown-intro / eclipse-intro and vfx.void-extra-sparks-per-tick the same way.
+  * When ??? holds only one power, other powers circle it in the Awakening so Erebus still swallows them one by one.
+- 1.25.0: 18 more keys in /power keybinds (52 choices now with "no key", on two pages in the pick menu):
+  * The Sprint key (Ctrl) works like a second Shift: Sprint + F, Sprint + Q, Sprint + left click, Sprint + right
+    click, Sprint + 1 to 9 and Sprint + the mouse wheel up or down. They count while Sprint is held and Shift isn't.
+    (Sprint + Q casts instead of dropping the whole stack. With toggle sprint on, Sprint counts as held while
+    sprinting is toggled on.)
+  * Shift + double left click and Shift + double right click at the air. With a single and a double click both in
+    use, one click waits a moment to see if a second comes.
+  * Hold Shift for 1 second, standing still.
+  * All of them work with "Press a key" too, and the pick menu opens on the page with the ability's current key.
+- 1.24.0: 13 more keys players can give their abilities in /power keybinds (34 choices with "no key"):
+  * Shift + the mouse wheel up or down (the hotbar slot doesn't move)
+  * Shift + right click at the air, while holding an item (the item isn't used; clicks on blocks still build)
+  * 3 taps of Shift (next to 2 taps: with both in use, a double-tap waits a moment to see if a third comes)
+  * Shift + a double-tap of W, A, S or D
+  * a double-tap of A, S or D (a dash; not W, because double-tapping W is how you sprint)
+  * a double-tap of Jump or of Sprint
+  * Every one of them works with "Press a key" too, and the menus, the HUD and chat show each player's own key names.
+    A picked key that is a scroll but was meant as a number key gets a tip to pick that number key from the list.
+- 1.23.0: the roll on join is now the Awakening (the old wheel is still there: roll.style: wheel).
+  * A ladder of the rarities lights up in front of the player with each one's real chance, and their soul climbs it:
+    every charge can break through to the next rarity or fizzle ("…so close"), so nobody knows when it will stop.
+    Heartbeats from Epic, lightning from Legendary, and the player's own sky turns to dusk, night, then a storm.
+    Players nearby see how high it got.
+  * Then every power of that rarity circles the soul like a roulette and they are knocked out one by one ("✖ Frost")
+    until one is left. Void swallows them in a black hole, StrikeDown smashes them with meteors, Eclipse burns them away
+    under a black sun.
+  * Last, the power's abilities appear around it by name and sink into it, and it flies into the player's chest.
+  * A boss bar shows the rarity reached, then the powers left. First rolls open with THE AWAKENING, rerolls (Reverse
+    Card, admin) with FATE REWRITTEN.
+  * Sneaking skips to the end (roll.skippable; the power was already decided, so it never changes). The scene moves
+    closer in tight spaces and shrinks under low ceilings.
+  * New settings: roll.style (awakening / wheel), roll.skippable, roll.dramatic-sky, roll.eclipse-intro.
+  * config.yml: settings added by an update now always get their explanation in an older file too.
+- 1.22.0: a much better settings menu and config.yml.
+  * In game (/power config), on every page: Search (type a word like cooldown, void or lag), Changed settings
+    (everything not at its default, shift+right click to reset), Undo (your last 30 changes) and Problems (mistakes in
+    config.yml, click to go to them). In a folder with changes, "Reset this folder" (shift+click) at the top right.
+  * Changed settings are gold with a ✎ and folders say how many changed inside. Powers list their abilities with
+    damage and cooldown; an ability shows damage, final blast, cooldown, radius, range, duration and effect.
+  * Numbers can't be set outside what they allow, and the commands /power config search <words>,
+    /power config changes and /power config problems open those pages directly.
+  * config.yml: a header with the units and a table of contents, 14 numbered sections, every setting says what it does
+    and its default. Every power and ability at the bottom has its own explanation (rarity, roll chance, passive,
+    description, and what radius/range/duration mean for it), rebuilt every time the file loads.
+  * Mistakes in the file (typos with "did you mean", wrong values, unknown options, numbers out of range) are listed in
+    the console, after /power reload, on the Problems page and to admins when they join. Each uses its default.
+  * The first time 1.22.0 starts it saves your old file as config-before-1.22.yml, then gives your file the new
+    explanations. None of your values change.
+- 1.21.0: twenty powers were taken out, so there are 20.
+  * Removed: Astral, Tempest, Verdant, Tidal, Fate, Gorgon, Soul, Venom, Nebula, Abyss, Quantum, Nightmare, Prism,
+    Anansi, Hydra, Quetzalcoatl, Anubis, Ouroboros, Banshee and Kitsune.
+  * Left: Voidborn 3 (Void, StrikeDown, Eclipse), Mythic 3 (Chaos, Chrono, Thor), Legendary 3 (Null, Phoenix,
+    Susanoo), Epic 4 (Light, Dark, Gravity, Arcane), Rare 3 (Shadow, Blood, Crystal) and Common 4 (Inferno, Frost,
+    Terra, Gale). Every ability type (Cone, Tornado, Trap, Time Warp...) is still used by at least one power.
+  * A player who had a removed power gets a message and a new spin the next time they join (even with
+    roll.on-first-join off).
+  * The settings of the removed powers are cleared from config.yml the first time 1.21.0 starts.
+  * With fewer powers each one comes up about twice as often: a roll is now Common 45%, Rare 23.6%, Epic 20.3%,
+    Legendary 7.6% and Mythic 3.4%. The Voidborn weight went from 0.2 to 0.1, so each Voidborn power stays about
+    1 in 3,500 like before (your server only moves to 0.1 if it still had 0.2).
+- 1.20.0: nothing one-shots anymore, every power does real damage, and much less lag.
+  * One ability cast can never take more than 7 hearts from a player (a player has 10). Every hit of the cast counts
+    together (pulses, lightning, the final blast...), so even a Voidborn ultimate you stand in the whole time leaves
+    you alive. Two abilities can still kill. /power config -> Damage -> Max Per Cast (0 = no limit).
+  * The weaker rarities hit harder, so they don't just do a pinch: one hit does Common 3 hearts (was 2), Rare 3.3
+    (2.5), Epic 3.6 (3), Legendary 3.9 (3.5), Mythic 4.2 (4). Voidborn stays at 4.5 and Void at 5.
+  * Void had Strength III and StrikeDown Strength II, which made one sword crit almost kill a player. Both have
+    Strength I now; Void got Resistance I instead.
+  * Lag: far fewer effects by default (vfx.intensity 1.0 instead of 2.0, 3 orbs per player instead of 6, lower spark
+    limits), the orbs around players are sent half as often, and the new vfx.auto-reduce cuts the effects down by itself
+    whenever the server can't keep up, until it recovers.
+  * Your server moves to the new numbers the first time 1.20.0 starts, but only the ones you never changed yourself.
+- 1.19.0: trust your friends, so your abilities don't hurt them.
+  * /power trust <name>: your abilities never hurt that player anymore. No damage, no effects (slow, poison...),
+    no pulls or knockback, and their pets are safe too. Works for players who are offline as well.
+  * /power untrust <name> undoes it, and /power trusted lists everyone you trust (with an [Untrust] button).
+  * /power trust with no name (or the new "Trusted Players" button in the /power menu) opens a menu: click a head to
+    stop trusting someone, or "Trust a player" to pick someone who is online.
+  * It works one way: the other player gets a message with a [Trust them back] button, because their abilities
+    still hurt you until they trust you too.
+  * Each player's list is saved on them and stays when they log out.
+  * Admins: /power config -> Trust. "Enabled" turns it off for everyone, "Max Trusted" limits how many players one
+    player can trust (0 = no limit).
+- 1.18.0: every player picks their own key for each ability.
+  * Type /power keybinds (or click Controls in the /power menu) to see the key of every ability. Click an ability,
+    then click "Press a key" and press the key you want: it is saved straight away. Or click a key from the list.
+    Picking a key another ability already has swaps the two.
+  * Everyone starts with the server's keys (Shift + F taps), so nothing changes until a player picks their own.
+    Their keys are saved and stay when they log out or rejoin. "Back to the server's keys" undoes it.
+  * Keys you can pick: Shift + F (1, 2 or 3 taps), F (1, 2 or 3 taps), Shift + 1 to Shift + 9 (new), Shift + Q,
+    Shift + left click, a double-tap of Shift (new), Shift + Jump (new), Shift + Sprint (new), or no key (then only
+    /power cast works).
+  * Players always see that list, with their own key names: the "Keys you can choose" book in /power keybinds, the
+    "Press a key" button, in chat while "Press a key" waits (with a countdown above the hotbar), and when they hover
+    /power keybinds in /power help or in the message after rolling a power.
+  * Any key works, also R, G or Z: Minecraft only sends a server the keys that have a Minecraft control on them
+    (swap hands, drop, sneak, jump, sprint, clicks, hotbar 1-9). So a player first puts one of those controls on R in
+    Options -> Controls -> Key Binds (for example "Swap Item With Offhand"), then presses R in "Press a key". If a key
+    doesn't arrive, the plugin tells them exactly this. The menu and the HUD always show each player's own keys.
+  * Admins can turn picking off in /power config -> Controls -> Custom Keybinds. Then /power keybinds only
+    shows the keys.
+- 1.17.1: F swaps items between your hands like normal again (weapons, shields, totems, anything).
+  * Abilities are cast by holding Shift and tapping F: once = ability 1, twice = ability 2, three times = the
+    ultimate. Voidborn powers tap 1 to 4 times for abilities 1 to 4 and 5 times for the ultimate.
+  * The menus, the HUD and /power help show the new keys. The old controls (F alone casts, so it can't swap) are
+    still there: /power config -> Controls -> Layout -> classic.
+- 1.17.0: a new balance, because powers could one-shot players and came back too fast.
+  * No single hit can kill a player from full health (10 hearts). One hit does 2 hearts for a Common power, 2.5 Rare,
+    3 Epic, 3.5 Legendary, 4 Mythic, 4.5 Voidborn and 5 for Void, and an ultimate's hit 1 heart more. A few
+    abilities in a row can still kill.
+  * Abilities that keep hitting (vortexes, auras, rays, barrages, the Voidborn ultimates...) spread their damage over
+    their whole duration, so you have time to get out. Final blasts do half a hit.
+  * Cooldowns are about twice as long: 12 to 36 seconds for abilities, 2 to 3 minutes for ultimates.
+  * Your server moves to these numbers the first time 1.17.0 (or newer) starts. Any damage, final blast or cooldown you changed
+    yourself in /power config stays as you set it (shift+right click a number there to reset it to the new default).
+- 1.16.0: nine new powers, so there are 40. Mythic now has 8 (new: Anansi, Thor, Hydra, Quetzalcoatl), Legendary 8
+  (new: Anubis, Susanoo, Ouroboros) and Epic 8 (new: Banshee, Kitsune). No two powers of the same rarity share an
+  ability type, so they come with two new types: Cone (a blast that hits everyone in a cone in front of you) and
+  Tornado (a whirlwind that travels along the ground, drags enemies in and hits them every half second).
+  * Every rarity keeps its roll chance per power, so with more powers Mythic comes up about 4.6% of the time (was
+    2.6%), Legendary 10.3% (was 7.3%) and Epic 20.7% (was 17.5%).
+  * The /power Codex and the admin "Give a power" menu now have pages (there are more powers than fit on one page).
+  * Times are exact too: an ability's duration is now exactly what config.yml says. Before, timed abilities were
+    secretly at least 1 second long (ultimates 2 seconds), and Rewind could never go further back than 6 seconds.
+  * The new powers start with their own settings in /power config automatically, and each has its own custom
+    head icon (a spider, a viking, a fox...) on the wheel, in the menus, as the orbs that circle you and in chat.
+  * Less lag in big fights: vfx.max-live-effects (2000) now also counts beams, pillars, flashes, floor glows and
+    Void's black holes. Before, only sparks and glows had a limit, so many ultimates at once could still flood the
+    server with effects. Once the limit is reached, new effects are skipped until some fade (only the looks, never
+    what an ability does).
+- 1.15.0: every hit does exactly the damage you set, and every cooldown is exactly the seconds you set.
+  * Nothing caps or multiplies a hit anymore: each power's max-damage-per-hit is gone, blocking with a shield no
+    longer halves ability damage, and the hidden 1.5x-6x bonus hits inside abilities are gone (chains hit every
+    target for the full damage, Eclipse's flares, Void's lightning and StrikeDown's meteors do the normal damage).
+  * Abilities that end in a big final blast (vortexes, cataclysms, tethers and the three Voidborn ultimates) have a
+    new setting finale-damage: exactly what that last blast does, in hearts.
+  * The protection (burst cap, no one-shots) is now OFF, because it made hits smaller than their number. Turn it
+    back on in /power config > Damage > Protection if you want it.
+  * Changing a cooldown counts straight away, also for a cooldown that is already running.
+  The first time 1.15.0 starts it works out every finale-damage from your old settings, so final blasts hit players
+  exactly as hard as before.
+- 1.14.0: two new Mythic powers, so Mythic has 4 (31 powers in all). Fate: Thread of Fate (binds an enemy with a
+  thread that weakens them and drags them back), Severed Thread (brands up to five enemies, then withers them) and
+  the ultimate Spindle of Necessity (a spindle that winds enemies in and silences their powers); passive Speed I +
+  Haste I. Gorgon: Petrifying Gaze (a ray that slows), Serpent Swarm (three homing serpents that poison) and the
+  ultimate Garden of Statues (the Gorgon's head roots the three closest enemies); passive Resistance I + poison
+  immunity. Each Mythic power keeps the same roll chance, so with 4 of them Mythic as a whole comes up about twice
+  as often (2.6% of rolls instead of 1.3%). They get their own settings in /power config automatically.
+- 1.13.0: damage and cooldowns are simply what the config says. An ability's damage is now in hearts and is exactly
+  what one hit does (no more damage.multiplier, rarity multipliers or per-power damage-multiplier on top), and its
+  cooldown is exactly how many seconds it takes (no more cooldown multipliers). Each power has its own
+  max-damage-per-hit in hearts instead of one number multiplied by the rarity, and the protection settings are in
+  hearts too. The menus, /power info and the roll reveal all show these same numbers. The first time 1.13.0 starts it
+  converts your config.yml, so every ability hits players and recharges exactly as before.
+- 1.12.0: much less lag. Every spark of light is a small entity sent to every player nearby, and one Void cast used
+  to ask for hundreds of them (thousands per tick in a big fight). Now: very high effect intensities grow more slowly
+  (Void makes about 6x the sparks of a normal cast instead of 20x, and still the most of any power), the per-tick
+  limits are lower (vfx.max-sparks-per-tick 150, vfx.void-extra-sparks-per-tick 100,
+  vfx.custom-particles-per-tick 100), a new limit vfx.max-live-effects (2000) caps how many small effects can be on
+  screen at once, the orbs circling players send far fewer updates (they only move when the player moves), their
+  light trail is half as dense, tiny sparks are drawn up to 64 blocks away instead of 128, and effect animations
+  run from one task instead of thousands. Servers that never changed these limits get the new numbers automatically.
+- 1.11.0: Void is now the strongest power of all (above StrikeDown). Faster, harder abilities (Unmaking brands
+  up to 8 enemies, Oblivion Swarm fires 8 fragments), a new passive (Speed II, Strength III, Fire Resistance,
+  no fall damage), 25% more damage and 10 hearts max per hit. It has 10x the
+  visual effects of a normal power plus effects only Void has: a black hole over your head, twice as many orbs,
+  a black hole with void lightning on every cast and hit, a much bigger Event Horizon with three extra black holes,
+  a kill effect and its own roll intro. New settings: roll.void-intro and vfx.void-extra-sparks-per-tick.
+  Servers that never changed Void's settings get the new numbers automatically.
+- 1.10.0: rarer powers hit harder. Damage goes Common 1.0x, Rare 1.2x, Epic 1.4x, Legendary 1.6x, Mythic 1.8x,
+  Voidborn 2.0x, and so does the max one hit can do to a player (Common 4 hearts up to Voidborn 8 hearts).
+  The burst protection is softer (only 50% less after 10 hearts in 4 seconds) and never makes a hit smaller
+  than half a heart, so abilities no longer do 0.1 hearts and players have to heal. Players above half health
+  still can't be one-shot. Servers that never changed these settings get the new numbers automatically.
+- 1.9.0: one settings menu for everything. Admins get a "Server Settings" button in the /power menu.
+  It has every setting, a Worlds page (click a world to turn powers on/off), a Players page (give, reroll,
+  rigged reroll or remove a power, set kills, reset cooldowns, give Reverse Cards) and a Reload button.
+  Numbers have a number pad (shift+left click), and passive potion effects, unlock kills and announced
+  rarities are picked with clicks. Only names still need typing in chat. /power config and /power settings
+  open the same menus.
+- 1.8.2: StrikeDown has its own icon (a burning core in a void frame), menus and /power help show each power's
+  real unlock kills and cast slots, Lifesteal and the Blood/Phoenix/Arcane passives show your config's numbers,
+  vanished admins no longer show orbs or sparks, traps/totems stop hurting people once their caster logs out,
+  blocked hits no longer count toward the burst cap, and a new setting vfx.max-sparks-per-tick (500) keeps
+  huge ultimates like StrikeDown's finale from lagging players
+- 1.8.1 fixes: absorption hearts (golden apples) no longer make abilities hit harder or let players be one-shot,
+  Phoenix's Rebirth works when you have absorption hearts, a typo in config.yml no longer wipes the whole file
+  (the plugin warns in the console and leaves the file alone), /power reset waits until a spin is over,
+  and the mythicpowers.use permission now works (without it a player can't cast, roll, open the menu or use cards)
+- many new settings in /power config: every ability's on/off and effect, every power's passive
+  (on/off and its potion effects), how long and strong each effect is, more visual effect switches
+- no power gives Jump Boost anymore (Astral and Nebula now have no fall damage instead)
+- more visual effects for every power (stronger effects, rings on every hit, a crown of orbs on every cast)
+- abilities hit 1.5x harder (one hit can do up to 5 hearts, players above half health still can't be one-shot)
+- /power config explains every setting, including every power's and every ability's settings
+- StrikeDown's meteors now reach 100 blocks instead of 1000
+- every power in a rarity has its own ability types: 9 new types (boomerang, trap, wall, tether,
+  totem, leap, ray, decoy and Eclipse's new Black Sun ultimate) and 35 reworked abilities
+- the power-icon orbs circling every player again (6 by default, vfx.aura-orbs sets how many)
+- /power reroll set <player> <power>: a reroll where you choose what the wheel lands on
+- Voidborn ultimates on F F (ability 3 moved to Shift+F F F)
+- StrikeDown's own meteor intro on the spin wheel, and Speed II + Fire Resistance + Strength II
+- Eclipse and StrikeDown: two VOIDBORN powers next to Void, each with 5 abilities
+- StrikeDown's meteor ultimate, 6 round orbs around every player, much bigger Voidborn effects
+- /power settings: turns the plugin on or off per world (works with Multiverse-Core)
+- /power config: a menu to change every setting in game
+The code is inside MythicPowers-WorldSettings/MythicPowers/.
+
+For a while this folder was called ORBS-POWERS. If your repository still has a folder with that name, delete it once,
+or every build makes two jars (an old one and the new one): on github.com open your repository, click the "ORBS-POWERS"
+folder, click "..." at the top right > "Delete directory", then "Commit changes". Keep "MythicPowers-WorldSettings":
+that is the one with the newest code.
+
+KEEP THE REPOSITORY PRIVATE (from 2.0.0)
+----------------------------------------
+Version 1.47.0 and the code before it were public on GitHub, because this guide asked you to keep the repository
+public. So anyone could copy the plugin's code and its jar, and someone did. From 2.0.0 on, keep it private:
+
+1. Before you upload this version: on GitHub, open your repository, click Settings (top right of the repository), then
+   General, scroll down to "Danger Zone", click "Change repository visibility" and choose Private. Confirm it.
+2. GitHub Actions still builds it while it is private, and you still get the jar on the Releases page.
+3. Players can't download anything from a private repository's Releases page, so your own server gives them the resource
+   pack (the orbs, icons and sounds). Since 2.1.0 it does that through the game's own port, by itself: whoever can join
+   can also download it, and you don't have to open another port. Only if the console says that players couldn't
+   download it (that happens behind a proxy like Velocity or BungeeCord): upload the file
+   plugins/MythicPowers/MythicPowers-Resource-Pack.zip somewhere that gives a direct download link, put that link in
+   sounds.url and set sounds.pack-host: url.
+4. A private repository can't publish a free GitHub Pages website. Put the website in its own public repository if
+   you want one.
+
+If you find a copy of MythicPowers somewhere else, GitHub has a copyright (DMCA) form on its website for taking down
+copies of code. Search for "GitHub DMCA takedown" and fill it in with the link to the copy.
+
+To upload a new version:
+1. Open your repository on github.com > "Add file" > "Upload files".
+   The repository needs a build file once (see "Build file" at the end), otherwise nothing builds.
+2. Drag this whole folder (MythicPowers-WorldSettings, in Downloads) into the page.
+   (GitHub takes up to 100 files at once. This folder has fewer: keep things like jars or a target folder out of it.)
+   Files with the same name get replaced with the new versions.
+3. Click "Commit changes".
+4. Open the "Actions" tab. A new build starts by itself (a few minutes: it makes every sound, orb and icon first).
+5. Green check: the jar (MythicPowers-2.11.0.jar) is on the repository's "Releases" page (on the right of the
+   repository's main page), or click the run > "Artifacts" > "MythicPowers-jar" > unzip. Put the .jar in your
+   server's "plugins" folder (remove the old MythicPowers jar) and restart.
+   Red X: open the failed step and send the error to Claude.
+
+Tip: your server keeps its old config.yml and the list of disabled worlds is stored in it
+under "disabled-worlds". You don't need to edit it by hand: open /power and click the
+"Server Settings" button (admins only) for every setting, the worlds and the players.
+An update changes config.yml over by itself and keeps what you had set.
+
+Build file (only needed once per repository)
+--------------------------------------------
+On github.com: "Add file" > "Create new file", name it  .github/workflows/main.yml
+paste everything between the two lines below, and click "Commit changes".
+It finds the plugin wherever it is in the repository, makes its sounds, orbs and icons, builds it, puts the jar in
+"MythicPowers-jar", and also puts it on the repository's Releases page (as MythicPowers-2.11.0.jar, ready to
+download, no zip), with the resource pack next to it (MythicPowers-Resource-Pack.zip, the "MythicPowers Resource
+Pack" for Java players, and MythicPowers-Resource-Pack.mcpack, the same for Bedrock). Both are inside the jar too.
+If the file is there already: open .github/workflows/main.yml, click the pencil, replace everything, commit.
+1.41.0 changed this file (the "Make the sounds" step and the sound pack on the Releases page): replace it once.
+------------------------------------------------------------------------
+name: Build MythicPowers
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v5
+
+      - name: Install Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Make the sounds
+        run: |
+          # every sound MythicPowers plays is made here from scratch (sounds/generate-sounds.js), turned into
+          # .ogg files by oggenc and packed into the resource pack that goes inside the jar
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq vorbis-tools
+          found=0
+          while IFS= read -r maker; do
+            echo "Making the sounds with $maker"
+            node "$maker"
+            found=1
+          done < <(find . -name generate-sounds.js -not -path "*/target/*" -not -path "*/node_modules/*")
+          if [ "$found" = 0 ]; then
+            echo "::warning::No sounds/generate-sounds.js found: this jar plays Minecraft's sounds."
+          fi
+
+      - name: Build the plugin
+        run: |
+          found=0
+          while IFS= read -r pom; do
+            echo "Building $pom"
+            mvn -B package -f "$pom"
+            found=1
+          done < <(find . -name pom.xml -not -path "*/target/*")
+          if [ "$found" = 0 ]; then
+            echo "No plugin found: upload the MythicPowers-WorldSettings folder to this repository first."
+            exit 1
+          fi
+
+      - name: Upload the jar
+        uses: actions/upload-artifact@v6
+        with:
+          name: MythicPowers-jar
+          path: '**/target/MythicPowers-*.jar'
+          if-no-files-found: error
+
+      - name: Put the jar on the Releases page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # the newest jar, in case an old copy of the plugin folder is still in the repository
+          jar=$(find . -path "*/target/MythicPowers-*.jar" -printf '%f\t%p\n' | sort -V | tail -n 1 | cut -f2)
+          version=$(basename "$jar" .jar)
+          version=${version#MythicPowers-}
+          files=("$jar")
+          # the sound pack made for this jar: players' games download it from here (sounds.pack-host: auto)
+          sounds="$(dirname "$(dirname "$jar")")/src/main/resources/sounds"
+          if [ -f "$sounds/MythicPowers-Resource-Pack.zip" ]; then files+=("$sounds/MythicPowers-Resource-Pack.zip"); fi
+          # the same sounds for Bedrock players (Geyser's packs folder)
+          if [ -f "$sounds/MythicPowers-Resource-Pack.mcpack" ]; then files+=("$sounds/MythicPowers-Resource-Pack.mcpack"); fi
+          if gh release view "v$version" > /dev/null 2>&1; then
+            gh release upload "v$version" "${files[@]}" --clobber
+          else
+            gh release create "v$version" "${files[@]}" --title "MythicPowers $version" --notes "Built automatically from the latest upload."
+          fi
+------------------------------------------------------------------------
+
+Website file (only needed once): puts power-guide.html online with GitHub Pages
+-------------------------------------------------------------------------------
+GitHub Pages is free for public repositories (a private one needs a paid GitHub plan).
+1. On github.com open your repository > "Settings" > "Pages". Under "Build and deployment",
+   set "Source" to "GitHub Actions".
+2. "Add file" > "Create new file", name it  .github/workflows/website.yml
+   paste everything between the two lines below, and click "Commit changes".
+3. Open the "Actions" tab: the "Website" run puts the page online. When it has a green check,
+   click it: the link is under "deploy" (it looks like https://YOUR-NAME.github.io/YOUR-REPOSITORY/).
+   Every upload after that updates the website by itself.
+Set it up before 21 December 2026? Replace it once with the one below (open .github/workflows/website.yml,
+click the pencil, replace everything, commit): it uses newer versions of GitHub's actions, made for Node 24
+(the old ones were made for Node 20, which GitHub took off its build machines).
+------------------------------------------------------------------------
+name: Website
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: website
+  # a new upload waits until the website before it is online, instead of stopping it halfway
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v5
+
+      - name: Put the website together
+        run: |
+          page=$(find . -name power-guide.html -not -path "*/target/*" | head -n 1)
+          if [ -z "$page" ]; then
+            echo "No power-guide.html found: upload the MythicPowers-WorldSettings folder to this repository first."
+            exit 1
+          fi
+          mkdir -p site
+          cp "$page" site/index.html
+
+      - name: Set up Pages
+        uses: actions/configure-pages@v6
+
+      - name: Upload the website
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - name: Put it online
+        id: deployment
+        uses: actions/deploy-pages@v5
+------------------------------------------------------------------------
+
+Your own website address: mythicpowers.com
+------------------------------------------
+The website above lives at https://YOUR-NAME.github.io/YOUR-REPOSITORY/. To put it at https://mythicpowers.com
+instead (on 2026-12-21 nobody owned mythicpowers.com yet, but anyone can buy it, so don't wait too long):
+First do "Website file" above if your website isn't online yet.
+
+1. Buy the domain. Only you can do this: it costs money (about $10-20 a year for a .com) and needs your own
+   account. Any domain shop works, for example Porkbun, Namecheap or Cloudflare: search for mythicpowers.com,
+   put it in the cart for 1 year with auto-renew on, and say no to the extras (email, hosting, website
+   builder, SSL certificate, premium DNS): GitHub gives you the hosting and HTTPS for free. Keep their free
+   "WHOIS privacy" on (most turn it on by themselves), so your name and address aren't public. After paying,
+   open the shop's email and confirm your email address: if you don't within about 15 days, the domain is
+   switched off until you do.
+2. Show GitHub that the domain is yours (recommended: then nobody else can use it with GitHub Pages).
+   On github.com click your picture (top right) > "Settings" > "Pages" (left side) > "Add a domain",
+   type mythicpowers.com and click "Add domain". GitHub shows a TXT record: add it in your domain shop's
+   DNS settings (type TXT, with the name and value GitHub shows), then come back and click "Verify".
+   That can take a few minutes, sometimes up to a day. Leave the TXT record there afterwards.
+3. Give your website the address: open your repository > "Settings" > "Pages". Under "Custom domain" type
+   mythicpowers.com and click "Save". (The Website workflow puts the site online, so no CNAME file is
+   needed: GitHub keeps the address in these settings.)
+4. Point the domain at GitHub. In your domain shop's DNS settings, first delete the records the shop made for
+   its "parking" page: every A, AAAA, ALIAS, CNAME or URL redirect record named @ (sometimes shown empty),
+   www or "*". Keep the TXT record from step 2. (A "*" record is a wildcard: it would let other people put
+   pages on your subdomains.) Then add these five:
+     Type A      Name @     Value 185.199.108.153
+     Type A      Name @     Value 185.199.109.153
+     Type A      Name @     Value 185.199.110.153
+     Type A      Name @     Value 185.199.111.153
+     Type CNAME  Name www   Value YOUR-NAME.github.io   (your GitHub name, without the repository name)
+   For IPv6 you can also add four records of type AAAA, name @, with the values 2606:50c0:8000::153,
+   2606:50c0:8001::153, 2606:50c0:8002::153 and 2606:50c0:8003::153.
+   On Cloudflare, set every one of these to "DNS only" (grey cloud), or GitHub can't make the HTTPS
+   certificate.
+5. Wait until Settings > Pages says the DNS check was successful (a few minutes, at most about a day), then
+   tick "Enforce HTTPS" (that box can also take up to a day to appear).
+Done: https://mythicpowers.com shows the website, www.mythicpowers.com leads there too, and every upload still
+updates it by itself.
+------------------------------------------------------------------------
